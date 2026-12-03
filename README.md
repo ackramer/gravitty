@@ -1,0 +1,264 @@
+# gravitty
+
+Two pixel-art animations for a color terminal, in one Python script with no dependencies. The name is gravity plus tty: both scenes are gravity at work, drawn in a terminal.
+
+- **orbit**: the Moon circling a turning Earth, with clouds, city lights on the night side, and an eclipse of each kind on every lap.
+- **bounce**: glossy balls bouncing in lunar gravity on the Moon's surface while the Earth hangs overhead.
+
+![The orbit scene: the Earth showing Africa and Arabia, city lights in India on the night side, and the Moon to the left](docs/orbit.png)
+
+![The bounce scene: three colored balls above a cratered gray surface, with the Earth in a starry sky](docs/bounce.png)
+
+The pictures in this file are frames drawn by the script's own scene code at 160×78 pixels, the canvas of a 160-column, 40-line terminal, enlarged six times. `tools/make_docs.py` redraws them.
+
+## Running it
+
+```
+./gravitty.py
+./gravitty.py --scene bounce
+```
+
+It needs Python 3 and a Unix terminal, and uses only the standard library. It was tested with Python 3.15 on macOS, inside tmux 3.6a.
+
+| Key | Action |
+|---|---|
+| `1`, `2` | show orbit, show bounce |
+| `space` | swap scenes |
+| `p` | pause |
+| `+`, `-` | faster, slower: 0.25×, 0.5×, 1×, 2×, 4× |
+| `b` | in bounce, add a ball (up to 7) |
+| `k` | in bounce, kick every ball upward |
+| `Ctrl-L` | repaint the whole screen |
+| `q` or `Esc` | quit |
+
+| Option | Meaning |
+|---|---|
+| `--scene orbit\|bounce` | scene to open with (default `orbit`) |
+| `--fps N` | frames per second, 5 to 60 (default 30) |
+| `--colors auto\|true\|256` | 24-bit color or the 256-color palette; `auto` picks 24-bit when `COLORTERM` is `truecolor` or `24bit` |
+| `--seed N` | seed for the stars, the ground and the balls (default 7) |
+
+## How a terminal shows pixels
+
+**Two pixels per cell.** A cell holds the character `▀` (upper half block). Its foreground color paints the top half of the cell and its background color shows through the bottom half, so each cell is two stacked pixels with independent colors. When both pixels have the same color, the cell is sent as a space with only its background set. The last line of the terminal is kept for status text, so a terminal of C columns and L lines gives a canvas of C × 2(L − 1) pixels: 80×24 becomes 80×46.
+
+**One frame.** A frame is a flat list of colors, one packed `0xRRGGBB` integer per pixel. Each frame starts as a copy of the scene's fixed backdrop, and everything that moves is drawn over it from back to front.
+
+**Only changes are sent.** `Screen` keeps the previous frame and compares. A row of cells that did not change is skipped whole. For the rest it moves the cursor to each changed cell and sends a color code only when the color differs from the one sent last. The update is wrapped in synchronized-update markers (`CSI ? 2026 h` and `l`), so a terminal that knows them paints the frame in one step. On a 120×40 terminal a full repaint is 70 to 76 KB, and a typical later frame is about 3 KB in orbit and 10 KB in bounce.
+
+**Color depth.** With 24-bit color every pixel is sent as its exact RGB value. Otherwise each color is mapped to the nearest entry of the xterm 256-color palette (the 6×6×6 color cube or the gray ramp), and the nebula is left out, because that palette has no dark tints to draw it with.
+
+**Timing.** Each frame advances the scene by the real time since the previous frame, capped at 0.1 s and multiplied by the speed setting. The motion therefore runs at the same pace whatever the frame rate.
+
+**Leaving the terminal as it was.** The script switches to the alternate screen, hides the cursor, turns off line wrap and reads keys one at a time. It puts all of that back on quit, on Ctrl-C, on a termination or hang-up signal, and around a Ctrl-Z suspend. When the window changes size, the scene is laid out again for the new canvas.
+
+## How the shading gets its pixel-art look
+
+Smooth shading reads as a blurry photograph at this resolution, so light is reduced to **six bands** of flat color. The light level at a point on a sphere is the cosine of the angle between the surface and the Sun: 1 facing the Sun, 0 edge-on, negative on the night side. Each band has a center level, and two neighboring bands meet halfway between their centers. Only the middle 40% of each step is dithered, with a 4×4 ordered (Bayer) pattern, so a boundary shows as a short checkered texture and the rest of each band stays flat.
+
+A band changes the hue as well as the brightness. On the Earth the brightest band is warmed slightly, the band on the day side of the day-night line carries an orange sunset tint, the band on its night side a violet twilight tint, and night has its own palette. On the balls, shadows lean toward violet and highlights toward warm yellow.
+
+## The orbit scene
+
+![Top view of the orbit: sunlight arrives from the lower left, the Earth's shadow points to the upper right, and the Moon is marked at orbit angles 0, 105, 180, 235 and 285 degrees](docs/orbit-geometry.svg)
+
+### The stage
+
+World coordinates have x toward screen right, y up, and z toward the viewer. The projection is orthographic: a point is drawn at its x and y, and z only decides what is in front. Nothing shrinks with distance.
+
+The Moon's orbit is a circle. The viewer sits 11° above the plane of that circle, so on screen it is an ellipse as wide as the circle and 19% as tall. Two unit vectors span the plane: `E1 = (1, 0, 0)` points to screen right, and `E2 = (0, −sin 11°, cos 11°)` points toward the viewer and slightly down. The plane's normal, `N = (0, cos 11°, sin 11°)`, is the scene's north.
+
+A direction in the plane is given by an **orbit angle** θ, as `sin θ · E1 + cos θ · E2`. So 0° points at the viewer, 90° at screen right, 180° away from the viewer, and 270° at screen left.
+
+| Size | Rule | On a 160×40 terminal |
+|---|---|---|
+| Earth's radius, R | the smaller of 30% of the canvas height and 17% of its width | 23 pixels |
+| Moon's radius | 0.27 R | 6 pixels |
+| Orbit radius, a | 2.9 R, or less when the canvas is too narrow for that | 66.7 pixels |
+
+### The Moon's path
+
+The orbit is not integrated from gravity. The Moon is placed on its circle at an angle that grows steadily with time:
+
+```
+θ(t)        = 235° + 360° · t / 28 s
+position(t) = a · (sin θ · E1 + cos θ · E2)
+```
+
+The angle grows counterclockwise as seen from the north, the same sense as the real Moon and as the Earth's spin, so on the near side of the orbit the Moon moves from left to right. When its z is positive it is drawn after the Earth and passes in front of it. When its z is negative it is drawn first and the Earth covers it. Because of the 11° view, the Moon crosses in front 0.55 Earth radii below the Earth's center and passes behind 0.55 radii above it.
+
+The Moon's screen position is rounded to whole pixels, so its disc keeps the same outline as it moves.
+
+### The Sun
+
+The Sun is a single direction, the same everywhere in the scene, as for a light infinitely far away:
+
+```
+SUN = cos 5° · (direction at orbit angle 285°) + sin 5° · N = (−0.962, 0.036, 0.270)
+```
+
+It stands at the left of the screen, 15° toward the viewer from straight left, and 5° above the orbit plane. A surface with unit normal `n` receives the light `n · SUN`. There is no falloff with distance, and the only shadows are the two eclipse shadows described below.
+
+Two things follow from this direction.
+
+- **Phase.** A sphere lit from a direction whose z part is 0.270 shows (1 + 0.270) / 2 = 63.5% of its disc lit. The Earth and the Moon therefore always appear lit from the left and a little more than half full.
+- **Eclipses on every lap.** The Sun is 5° out of the orbit plane and the Moon is 2.9 Earth radii away, so at its closest the Moon passes 2.9 × sin 5° = 0.25 Earth radii from the center line of the Earth's shadow, well inside it. The real Moon's orbit is tilted by about the same 5°, but the real Moon is 60 Earth radii away, which can put it more than 5 Earth radii from that line. That is why real eclipses are rare and these are not.
+
+### The Earth
+
+**Tilt.** The axis is tilted 23.4° from north toward orbit angle 65°, which makes it `(0.360, 0.869, 0.340)`. On screen the north pole leans 22.5° to the right and 20° toward the viewer, so the middle of the disc is at latitude 20° north. The Sun is overhead at latitude 13° south, which leaves the area around the north pole in darkness.
+
+**Worked out once, then looked up.** When the scene is laid out, every pixel of the disc gets a surface normal `n = (x/R, y/R, √(1 − x² − y²))`, and from it a latitude, `asin(n · axis)`, and a longitude around the axis. Those give each pixel a fixed position in the map, along with its light band and how close it is to the limb. Spinning the Earth is then a shift of the map's columns:
+
+```
+spin(t) = 360° · t / 40 s
+column  = (column at spin 0) − spin / 360° × 192       the map is 192 columns around
+```
+
+Each map row is stored twice over, so the shifted lookup never has to wrap. Coloring a frame is one table lookup per pixel, indexed by limb closeness, light band, cloud and surface value. The disc is recolored only when a shift, a twinkle step or the Moon's shadow changes.
+
+**What the table holds.**
+
+| Layer | How it is drawn |
+|---|---|
+| Surface | Nine classes: three depths of water, forest, grass, dry land, rock, sand and ice. Each has a day color and a night color. |
+| Clouds | A second map, thin or thick, turning 10% faster than the ground so the weather drifts east. Thick cloud hides the surface. Thin cloud is mixed half and half with it. |
+| City lights | Shown in the night band and the twilight band next to it. Each lit map cell has one of four twinkle phases, the lights step through four colors five times a second, and a town goes dark for one step in four. |
+| Atmosphere | Near the limb the surface is tinted sky blue by day, orange at the day-night line and violet in twilight. Outside the limb, a glow about a tenth of the Earth's radius deep is added on the sunlit side. |
+| Sun glint | Open, cloud-free water turns pale blue to white near the point that mirrors the Sun toward the viewer, where the surface normal is `h = normalize(SUN + (0, 0, 1))`. The strength is `(n · h)^140`, and its scattered pixels reshuffle five times a second. |
+
+### The Moon
+
+The Moon is a sphere with 0.27 times the Earth's radius. It carries a 96×48 map with four brightness levels, from the dark seas to the bright crater rays. It is lit by the same Sun and shaded with the same six bands, and its night side is a faint blue-gray, for earthshine.
+
+It keeps one face toward the Earth, as the real Moon does. In the frame of the orbit this is again a shift of map columns: the center of the map, which is the near side, is turned to face back along the line to the Earth, at orbit angle θ + 180°. Seen from outside, the far side is on show while the Moon crosses in front of the Earth, and the familiar near side while it is beyond the Earth.
+
+### Eclipses
+
+Both shadows are straight cylinders that point away from the Sun, each with a fully dark core and a soft edge. Real shadows taper; these do not.
+
+**Solar eclipse.** For each sunlit pixel of the Earth, the script measures how far that point of the surface lies from the line through the Moon's center along the Sun's direction, provided the Moon is on the Sun's side of the point. Within 0.45 Moon radii of the line the sunlight is cut to night level, and the cut fades to nothing at 1.3 Moon radii. The pixel's light band is then chosen from the dimmed light, so the core of the shadow shows the night palette, city lights included.
+
+![The Moon at the left and its dark shadow on the sunlit side of the Earth](docs/solar-eclipse.png)
+
+**Lunar eclipse.** For each sunlit pixel of the Moon, the script measures how far that point lies from the line through the Earth's center along the Sun's direction. Inside 0.8 Earth radii the pixel is in full shadow, and the shadow fades out over the next 0.36 radii. A shadowed pixel is not black. It keeps its own brightness and takes a copper red, `(0.56, 0.17, 0.10)`, which stands for the sunlight that the Earth's air bends into the shadow during a real eclipse.
+
+![The Moon at the right of the Earth, turned copper red](docs/lunar-eclipse.png)
+
+**One lap** on a 160×40 terminal at normal speed:
+
+| Seconds into the lap | Orbit angle | What happens |
+|---|---|---|
+| 0 | 235° | The Moon starts at the left, on the far side of its orbit. |
+| 1.8 to 6.0 | 258° to 312° | The Moon's shadow crosses the Earth from left to right. The status line reads "solar eclipse". |
+| 9.7 | 0° | The Moon crosses in front of the Earth. |
+| 16.7 to 19.1 | 90° to 120° | The Moon is deep in the Earth's shadow and turns copper. The status line reads "lunar eclipse". |
+| 23.7 | 180° | The Moon passes behind the Earth. |
+| 28 | 235° | The lap repeats. |
+
+### The sky
+
+- **Backdrop.** Near-black, crossed by a nebula band that slants up to the right. The band is fractal noise cut to three brightness levels with the same dither pattern, and a second noise colors it from indigo through violet and magenta to teal.
+- **Stars.** One for every 64 pixels of canvas. Each has its own color, brightness and twinkle rate, and steps through six brightness levels on a sine wave.
+- **Sparkles.** A few stars pulse every 3 to 7 seconds into a four-point sparkle with arms one and two pixels long.
+- **Shooting stars.** One every 4 to 9 seconds: a bright head with a fading tail, gone in under a second.
+- **Stardust.** The Moon sheds 26 sparks a second in pastel colors. Each drifts, flickers and fades within about two seconds, which leaves a short glittering wake.
+
+### What is not to scale
+
+| Quantity | In the animation | In reality |
+|---|---|---|
+| Moon's radius | 0.27 Earth radii | 0.273 Earth radii |
+| Moon's distance | 2.9 Earth radii | about 60 Earth radii |
+| One turn of the Earth | 40 seconds | 1 day |
+| One lap of the Moon | 28 seconds, so the Earth turns 0.7 times per lap | 27.3 days, so the Earth turns 27 times per lap |
+| Tilt of the Earth's axis | 23.4° from the north of the Moon's orbit | 23.4° from the north of the Earth's own orbit |
+| Sun's height above the Moon's orbit plane | fixed at 5° | swings between 5.1° above and 5.1° below |
+| Eclipses | one solar and one lunar on every lap | four to seven a year, both kinds together |
+
+### Settings
+
+Every value above is a constant near the top of `gravitty.py`, chosen for how the scene looks.
+
+| Constant | Value | What changing it does |
+|---|---|---|
+| `VIEW_TILT` | 11° | A larger angle opens the orbit's ellipse, and the Moon passes farther above and below the Earth. |
+| `SUN` | orbit angle 285°, 5° above the plane | The orbit angle sets the phase and where on the lap the eclipses fall. With the Sun more than about 16° above the plane, the Moon no longer goes fully into the Earth's shadow, and beyond about 30° both shadows miss. |
+| `EARTH_AXIS` | 23.4° toward orbit angle 65° | Sets which way the globe leans and which latitudes face the viewer and the Sun. |
+| `DAY_SECONDS` | 40 | Seconds for one turn of the Earth. |
+| `MOON_SECONDS` | 28 | Seconds for one lap of the Moon. |
+| `MOON_START` | 235° | Where on its orbit the Moon begins. |
+| `CLOUD_DRIFT` | 1.1 | How fast the cloud layer turns relative to the ground. |
+| `PLANET_BANDS`, `BAND_EDGE` | six light levels, 2.5 | Where the light bands sit and how much of each step between them is dithered. |
+
+## The bounce scene
+
+### The setting
+
+The Earth in the sky is the same globe as in the orbit scene, drawn smaller and lit by this scene's own Sun, `normalize(−0.62, 0.34, 0.70)`: low on the left and somewhat toward the viewer.
+
+The ground is drawn once for each canvas size. The horizon is 64% of the way down, with a slightly uneven skyline. A row d pixels below the horizon samples a noise pattern at `(x − center) / d` across and `1 / d` in depth, which is how a flat plane looks in perspective, so the pattern gets finer toward the horizon. The noise picks one of four grays. Craters are ellipses that grow larger and rounder toward the bottom edge, shaded for light from the left: the wall nearest the Sun is dark, the far wall is lit, and the sunward side of the raised rim is bright.
+
+### The motion
+
+Unlike the Moon's orbit, the balls are moved step by step.
+
+- **Gravity** is constant and set by feel: a fall from the top of a bounce takes 1.15 seconds, which is slow, like a bounce on the Moon. With h the height a ball's center can climb, `g = 2h / (1.15 s)²`.
+- **Stepping.** Each frame is split into steps of at most 12 ms. A step adds `g · dt` to the downward speed and then moves the ball by its speed.
+- **Edges.** The side walls and the top edge reflect a ball.
+- **Landing.** A ball that reaches the ground is sent back up at its own launch speed, fixed when the ball is made so that it peaks at 60% to 100% of the full height. No energy is lost at the ground, so the bouncing never dies down.
+- **Collisions.** Two overlapping balls that are closing on each other trade the part of their velocities that lies along the line between their centers. That is an elastic collision between equal masses. Both are then pushed apart until they just touch.
+- **Limits.** Sideways speed is kept between 4% and 30% of the canvas width per second, and vertical speed within 1.2 times the launch speed.
+
+### Drawing
+
+- **A ball** is shaded like a small planet: each pixel gets a surface normal and one of six bands, with a white highlight where the normal is within about 15° of the direction that mirrors the Sun toward the viewer. The lowest part of the shadowed side is lifted one band, for sunlight bouncing off the pale ground.
+- **Squash and stretch.** A ball is up to 5% taller at full speed. At the moment of landing it is 30% flatter with its underside still on the ground, and it eases back over 0.22 seconds. Its width grows as its height shrinks.
+- **Color.** Each ball's hue drifts around the color wheel once every 56 seconds. New balls start 0.382 of a turn apart, the golden angle, which keeps neighbors far apart in hue.
+- **Shadows.** A flattened ellipse on the ground slides to the right by half the ball's height, because the Sun is low on the left. It is drawn by copying in a darkened version of the ground.
+- **Sparkles.** A ball trails 22 sparks a second in its own color. A landing throws up 16 sparks of dust that fall back under 0.8 g. Two balls meeting give off 8. A spark is one pixel that adds light, flickers and fades, and about one in five grows four short arms while it is bright.
+
+## Sources
+
+### Maps
+
+The Earth and the Moon are drawn from three NASA maps. NASA media are generally not subject to copyright in the United States ([NASA's guidelines](https://www.nasa.gov/nasa-brand-center/images-and-media/)), and each page asks for the credit shown here.
+
+| Used for | Source | Credit asked for |
+|---|---|---|
+| Earth's surface | [Blue Marble - A Seamless Image Mosaic of the Earth](https://svs.gsfc.nasa.gov/2915/), item 2915 of NASA's Scientific Visualization Studio. File: [`bluemarble-2048.png`](https://svs.gsfc.nasa.gov/vis/a000000/a002900/a002915/bluemarble-2048.png) | NASA/Goddard Space Flight Center Scientific Visualization Studio. The Blue Marble Next Generation data is courtesy of Reto Stockli (NASA/GSFC) and NASA's Earth Observatory. |
+| City lights | NASA Earth Observatory image record 55167, a composite of city lights from Defense Meteorological Satellite Program data, also published by the Scientific Visualization Studio as [Earth At Night](https://svs.gsfc.nasa.gov/2916/), item 2916. File: [`earth_lights_lrg.jpg`](https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/55000/55167/earth_lights_lrg.jpg) | Data courtesy Marc Imhoff (NASA/GSFC) and Christopher Elvidge (NOAA/NGDC). Image by Craig Mayhew (NASA/GSFC) and Robert Simmon (NASA/GSFC). |
+| Moon | [CGI Moon Kit](https://svs.gsfc.nasa.gov/4720/), item 4720 of NASA's Scientific Visualization Studio, made from Lunar Reconnaissance Orbiter camera and laser altimeter data. File: [`lroc_color_poles_1k.jpg`](https://svs.gsfc.nasa.gov/vis/a000000/a004700/a004720/lroc_color_poles_1k.jpg) | NASA's Scientific Visualization Studio |
+
+The clouds are not from imagery. They are generated, as described below.
+
+### From three images to 6,100 characters
+
+`tools/build_maps.py` reduces the maps and writes them into `gravitty.py` as compressed text. Its header lists the `ffmpeg` commands that prepare its input. Run again on the same input, it reproduces the embedded maps byte for byte.
+
+| Map | Size | How it is made |
+|---|---|---|
+| Earth's surface | 192×96 | Each pixel of a 768×384 copy is called water if it is navy or turquoise, and otherwise takes the nearest of seven reference colors for forest, grass, dry land, rock, sand and ice. Each 4×4 block then votes: it is land if at least 6 of its 16 pixels are, and takes their most common class. Water is split by its distance from land into coast, sea and deep ocean. |
+| City lights | 192×96 | Each 4×4 block of the lights image is scored by the mean of its 4 brightest pixels. The brightest 1% of blocks become cities and the next 3.5% become towns. |
+| Clouds | 192×96 | Fractal noise sampled on the surface of a sphere, so it joins up around the globe and does not pinch at the poles. The pattern is stretched to run east-west, and a bias adds cloud along the equator and near latitude 52° and removes it near latitude 24° and toward the poles. The top 10% of values become thick cloud and the next 10% thin. |
+| Moon | 96×48 | The gray image is averaged down and cut into four brightness levels, so that the darkest 13% of cells form the lowest level and the brightest 14% the highest. |
+
+Each map cell is one byte. The three maps are compressed with zlib and written as base-85 text: 3,645 characters for the surface and lights, 1,637 for the clouds and 818 for the Moon.
+
+## Files
+
+| Path | What it is |
+|---|---|
+| `gravitty.py` | The whole program. |
+| `tools/build_maps.py` | Rebuilds the embedded maps from the NASA files. |
+| `tools/make_docs.py` | Redraws the pictures in `docs/` from the program. |
+| `docs/` | The pictures in this file. |
+
+| In `gravitty.py` | What it does |
+|---|---|
+| `Globe` | The Earth: per-pixel geometry worked out once, then recolored by table lookup. |
+| `Moon` | The Moon's sphere, its map shift and the lunar eclipse. |
+| `OrbitScene`, `BounceScene` | The two scenes: where things are at a given time, and the order they are drawn in. |
+| `Starfield`, `Meteors`, `Sparks`, `space_backdrop` | The sky and everything that twinkles. |
+| `Screen` | Turns a frame into terminal codes, sending only the cells that changed. |
+| `Terminal`, `App` | Terminal setup and restore, keys, timing, resizing. |
