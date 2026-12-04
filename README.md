@@ -218,6 +218,7 @@ Each map cell is one byte. The three maps are compressed with zlib and written a
 | `tools/build_maps.py` | Rebuilds the embedded maps from the NASA files. |
 | `tools/make_docs.py` | Redraws the pictures in `docs/` from the program. |
 | `docs/` | The pictures in this file. |
+| `LICENSE` | The MIT License. |
 
 | In `gravitty.py` | What it does |
 |---|---|
@@ -227,3 +228,7 @@ Each map cell is one byte. The three maps are compressed with zlib and written a
 | `Starfield`, `Meteors`, `Sparks`, `space_backdrop` | The sky and everything that twinkles. |
 | `Screen` | Turns a frame into terminal codes, sending only the cells that changed. |
 | `Terminal`, `App` | Terminal setup and restore, the shape of a pixel, keys, timing, resizing. |
+
+## License
+
+The code is under the [MIT License](LICENSE). The maps embedded in `gravitty.py` are reduced from NASA images, which are not under copyright in the United States. The credits NASA asks for are in the table under Sources.
