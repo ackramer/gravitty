@@ -5,14 +5,15 @@ Usage:
     python3 tools/make_docs.py tools/animations/<name>.toml ...
 
 With no argument it writes the title art with its blinking cursor and the README's animation of
-the orbit as animated GIFs, two frames of the scene and the footer as PNG files, and the top-view
-diagram of the orbit as an SVG. The frames come from the scene code and the diagram's angles from
-the orbit's constants, so run this again after changing how the scene looks, the Sun's direction,
-the Earth's axis or the Moon's starting point. Run twice on the same code, it writes the same bytes.
+the orbit as animated GIFs, two frames of the scene, a close-up of the hurricane and the footer as
+PNG files, and the top-view diagram of the orbit as an SVG. The frames come from the scene code and
+the diagram's angles from the orbit's constants, so run this again after changing how the scene
+looks, the Sun's direction, the Earth's axis or the Moon's starting point. Run twice on the same
+code, it writes the same bytes.
 
 Each animation of the orbit has its settings in a file of its own in tools/animations/: the
-canvas, the enlargement, the pace and the scene constants it uses in place of the script's. Given
-such files, it renders only those animations.
+canvas, the enlargement, the pace, whether the hurricane shows, and the scene constants it uses in
+place of the script's. Given such files, it renders only those animations.
 """
 
 import collections
@@ -67,6 +68,41 @@ def write_png(path, pixels, width=WIDTH, height=HEIGHT):
     header = struct.pack(">IIBBBBB", width * SCALE, height * SCALE, 8, 2, 0, 0, 0)  # 8-bit RGB
     png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(bytes(rows), 9))
     path.write_bytes(png + chunk(b"IEND", b""))
+
+
+# ------------------------------------------------------------------------ hurricane close-up
+#
+# The storm at three moments, each panel centered on its eye. They are cut from the scene on a
+# 320-column, 78-line terminal, which gives the storm more pixels than the other pictures have.
+
+STORM_W, STORM_H = 320, 156          # the canvas the panels are cut from
+STORM_TIMES = (2.0, 5.0, 8.0)        # seconds into the scene, while the storm is in daylight
+PANEL_W, PANEL_H, PANEL_GAP = 52, 44, 2   # canvas pixels
+PANELS_W = len(STORM_TIMES) * PANEL_W + (len(STORM_TIMES) - 1) * PANEL_GAP   # 160, so 800 screen pixels
+
+
+def hurricane_closeup():
+    """The close-up's pixels, PANELS_W x PANEL_H."""
+    out = [mb.pack(mb.SPACE_RGB)] * (PANELS_W * PANEL_H)
+    for n, seconds in enumerate(STORM_TIMES):
+        scene = mb.OrbitScene(SEED, hurricane=True)
+        scene.layout(STORM_W, STORM_H)
+        for _ in range(round(seconds / STEP)):
+            scene.update(STEP)
+        pixels = scene.render()
+        globe = scene.earth
+        spin = mb.TAU * scene.time / mb.DAY_SECONDS
+        eye, _, _ = min(globe.storm_points(spin, scene.hurricane), key=lambda p: p[1] * p[1] + p[2] * p[2])
+        at = next(start + eye - first for start, first, count in globe.slices if first <= eye < first + count)
+        left, top = at % STORM_W - PANEL_W // 2, at // STORM_W - PANEL_H // 2
+        if not (0 <= left <= STORM_W - PANEL_W and 0 <= top <= STORM_H - PANEL_H):
+            sys.exit(f"the storm's eye at {seconds:g} s is too near the canvas edge for a panel")
+        x0 = n * (PANEL_W + PANEL_GAP)
+        for y in range(PANEL_H):
+            row = (top + y) * STORM_W + left
+            out[y * PANELS_W + x0:y * PANELS_W + x0 + PANEL_W] = pixels[row:row + PANEL_W]
+    return out
+
 
 
 # ---------------------------------------------------------------------------- orbit diagram
@@ -528,6 +564,7 @@ SETTINGS = {
     "speed": float,       # seconds of the scene per second shown
     "orbits": int,        # orbits of the Moon in one loop
     "status_line": bool,  # the line the script keeps for status text, under the canvas
+    "hurricane": bool,    # whether the hurricane off the US East Coast shows
 }
 STATUS_H = 20       # screen pixels under the canvas for the status line
 LETTER_SCALE = 2    # screen pixels per pixel of its letters
@@ -600,7 +637,7 @@ def orbit_shots(settings):
     speed, fps = settings["speed"], settings["fps"]
     steps = max(1, round(speed / (fps * STEP)))  # the scene moves on in steps of about STEP
     step = speed / (fps * steps)
-    scene = mb.OrbitScene(SEED)
+    scene = mb.OrbitScene(SEED, hurricane=settings["hurricane"])
     scene.layout(settings["width"], settings["height"])
     for _ in range(round(mb.MOON_SECONDS / step)):
         scene.update(step)
@@ -847,6 +884,8 @@ def main():
     for name, seconds in FRAMES:
         write_png(DOCS / name, frame(seconds))
         print(f"wrote docs/{name}")
+    write_png(DOCS / "hurricane.png", hurricane_closeup(), PANELS_W, PANEL_H)
+    print("wrote docs/hurricane.png")
     (DOCS / "orbit-geometry.svg").write_text(diagram(), encoding="utf-8")
     print("wrote docs/orbit-geometry.svg")
     render_animation(ANIMATIONS / "readme.toml")

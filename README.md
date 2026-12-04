@@ -2,9 +2,9 @@
 
 A pixel-art animation for a color terminal, in one Python script with no dependencies. The Moon circles a turning Earth, with clouds, city lights on the night side, and an eclipse of each kind on every orbit. At the press of a key, a hurricane turns off the US East Coast. The name is gravity plus tty.
 
-![One orbit of the Moon around the Earth: its shadow crosses the Earth, it passes in front of the Earth, turns copper red in the Earth's shadow, and passes behind](docs/orbit.gif)
+![One orbit of the Moon around the Earth: its shadow crosses the Earth, it passes in front of the Earth, turns copper red in the Earth's shadow, and passes behind, while a hurricane turns off the US East Coast](docs/orbit.gif)
 
-The pictures in this file are drawn by the script's own code at 160×78 pixels, the canvas of a 160-column, 40-line terminal, enlarged five times. The animation is one orbit of the Moon, 28 seconds at 10 frames a second, with the line the script keeps for status text shown under the canvas. A GIF holds 256 colors, so the animation's several thousand are fitted to a palette in which the commonest keep their exact value. `tools/make_docs.py` redraws all of them.
+The pictures in this file are drawn by the script's own code at 160×78 pixels, the canvas of a 160-column, 40-line terminal, enlarged five times; the close-up of the hurricane is cut from a 320-column terminal's. The animation is one orbit of the Moon, 28 seconds at 10 frames a second, with the hurricane shown and the line the script keeps for status text under the canvas. A GIF holds 256 colors, so the animation's several thousand are fitted to a palette in which the commonest keep their exact value. `tools/make_docs.py` redraws all of them.
 
 ## Running it
 
@@ -13,6 +13,14 @@ The pictures in this file are drawn by the script's own code at 160×78 pixels, 
 ```
 
 It needs Python 3 and a Unix terminal, and uses only the standard library. It was tested with Python 3.15 on macOS, inside tmux 3.6a.
+
+To see the hurricane off the US East Coast, press `h` while it runs, or start with it shown:
+
+```
+./gravitty.py --hurricane
+```
+
+Press `h` again to hide it. How it is modeled is under [The hurricane](#the-hurricane).
 
 | Key | Action |
 |---|---|
@@ -124,6 +132,10 @@ Each map row is stored twice over, so the shifted lookup never has to wrap. Colo
 ### The hurricane
 
 The `h` key puts a hurricane off the northeast coast of the United States, with its eye at 38°N, 68°W. It is drawn for clarity rather than to scale: 28° of arc across, about twice the size of a large real storm, so that its parts show at this resolution.
+
+![The hurricane at three moments 3 seconds apart: a clear eye in a solid white disc of cloud, inside a paler halo with rain bands, turning counterclockwise while the Earth carries it toward the night side](docs/hurricane.png)
+
+Three moments of the storm, 3 seconds apart, each centered on its eye. The bands turn about a sixth of a turn counterclockwise from one to the next, and the Earth's turn carries the storm toward the night side, which dims it.
 
 **Its pattern.** It is drawn the way a hurricane looks from orbit: round, a solid disc of cloud around the eye inside a halo of thinner cloud, with rain bands curling through the halo. A point's place in the storm is its distance r from the eye, as a share ρ of the storm's radius, and its bearing θ, counterclockwise from east. From the middle out:
 
@@ -241,8 +253,8 @@ Each map cell is one byte. The three maps are compressed with zlib and written a
 |---|---|
 | `gravitty.py` | The whole program. |
 | `tools/build_maps.py` | Rebuilds the embedded maps from the NASA files. |
-| `tools/make_docs.py` | Redraws the pictures in `docs/` from the program: the title art, the animation, the two eclipse frames, the orbit diagram and the footer. Given settings files from `tools/animations/`, it renders only those animations. |
-| `tools/animations/` | Settings for each animation of the orbit: its canvas, enlargement, pace, and the scene constants it changes. `readme.toml` is the animation above. `background.toml` is a terminal background at a quarter of the pace, without the status line, in a 112-second loop with no seam: the Earth turns once an orbit and the clouds turn with it. |
+| `tools/make_docs.py` | Redraws the pictures in `docs/` from the program: the title art, the animation, the two eclipse frames, the hurricane close-up, the orbit diagram and the footer. Given settings files from `tools/animations/`, it renders only those animations. |
+| `tools/animations/` | Settings for each animation of the orbit: its canvas, enlargement, pace, whether the hurricane shows, and the scene constants it changes. `readme.toml` is the animation above, with the hurricane on. `background.toml` is a terminal background at a quarter of the pace, without the status line or the hurricane, in a 112-second loop with no seam: the Earth turns once an orbit and the clouds turn with it. |
 | `docs/` | The pictures in this file. |
 | `backgrounds/` | The background animation. |
 | `LICENSE` | The MIT License. |
