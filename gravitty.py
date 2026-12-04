@@ -5,7 +5,9 @@ The Moon circles a turning Earth, with clouds, city lights on the night side and
 kind on every lap.
 
 Each terminal cell shows two stacked pixels (an upper half block with its own foreground and
-background color), so an 80x24 terminal becomes an 80x46 canvas.
+background color), so an 80x24 terminal becomes an 80x46 canvas. A pixel is as wide as a cell and
+half as tall, which is rarely exactly square, so the Earth and the Moon are drawn over fewer or
+more rows until they are round on screen.
 
 Keys: p pauses, + and - change speed, q quits.
 
@@ -17,12 +19,14 @@ Lights, and the Scientific Visualization Studio's CGI Moon Kit. tools/build_maps
 
 import argparse
 import base64
+import fcntl
 import functools
 import math
 import os
 import random
 import select
 import signal
+import struct
 import sys
 import termios
 import time
@@ -347,11 +351,15 @@ class Globe:
 
     Normals, map coordinates and light bands depend only on the pixel grid, so they are worked
     out up front. Coloring a frame is then one table lookup per pixel.
+
+    `radius` counts pixel widths. A pixel is `aspect` times taller than wide, so the disc covers
+    2 * radius columns and 2 * radius / aspect rows.
     """
 
-    def __init__(self, radius, axis, light):
+    def __init__(self, radius, axis, light, aspect=1.0):
         self.radius = radius
         self.light = light
+        self.aspect = aspect
         ax, ay, az = axis
         lx, ly, lz = light
         # Longitude zero starts out facing the viewer, with east toward screen right.
@@ -367,8 +375,9 @@ class Globe:
         self.normals = []
         self.glints = []       # (pixel number, strength) where open water can mirror the Sun
         r = radius
-        for oy in range(-r, r):
-            dy = oy + 0.5
+        rows = math.ceil(r / aspect)
+        for oy in range(-rows, rows):
+            dy = (oy + 0.5) * aspect
             columns = [ox for ox in range(-r, r) if (ox + 0.5) ** 2 + dy * dy <= r * r]
             if not columns:
                 continue
@@ -411,9 +420,10 @@ class Globe:
         lx, ly, _ = self.light
         depth = max(1.6, r * 0.1)
         reach = r + math.ceil(depth)
-        for oy in range(-reach, reach):
+        rows = math.ceil(reach / self.aspect)
+        for oy in range(-rows, rows):
             for ox in range(-reach, reach):
-                dx, dy = ox + 0.5, oy + 0.5
+                dx, dy = ox + 0.5, (oy + 0.5) * self.aspect
                 distance = math.hypot(dx, dy)
                 x, y = cx + ox, cy + oy
                 if not (r < distance < r + depth and 0 <= x < width and 0 <= y < height):
@@ -516,14 +526,15 @@ def moon_table():
 class Moon:
     """The Moon as a small sphere that keeps one face turned toward the Earth."""
 
-    def __init__(self, radius, light):
+    def __init__(self, radius, light, aspect=1.0):
         self.radius = radius
         self.light = light
         self.pixels = []  # (column, row, map index, band * 4, dither, nx, ny, nz)
         r = radius
-        for oy in range(-r, r):
+        rows = math.ceil(r / aspect)
+        for oy in range(-rows, rows):
             for ox in range(-r, r):
-                nx, ny = (ox + 0.5) / r, -(oy + 0.5) / r
+                nx, ny = (ox + 0.5) / r, -(oy + 0.5) * aspect / r
                 if nx * nx + ny * ny > 1:
                     continue
                 normal = (nx, ny, math.sqrt(1 - nx * nx - ny * ny))
@@ -766,22 +777,28 @@ class OrbitScene:
         self.rng = random.Random(seed)
         self.time = 0.0
         self.size = None
+        self.aspect = 1.0
         self.sparks = Sparks()
         self.stardust = 0.0
         self.event = ""
 
-    def layout(self, width, height):
+    def layout(self, width, height, aspect=1.0):
+        """Fit the scene to a canvas whose pixels are `aspect` times taller than wide.
+
+        Distances in the scene count pixel widths, so a height on screen is its rows times `aspect`.
+        """
         self.size = (width, height)
-        radius = max(4, min(int(height * 0.30), int(width * 0.17)))
+        self.aspect = aspect
+        radius = max(4, min(int(height * aspect * 0.30), int(width * 0.17)))
         moon_radius = max(2, round(radius * 0.27))
         self.center = (width // 2, height // 2)
         self.reach = min(radius * 2.9, width / 2 - moon_radius - 2)
         self.backdrop = space_backdrop(width, height, self.seed, self.nebula)
         self.stars = Starfield(width, height, random.Random(self.seed), self.backdrop)
         self.meteors = Meteors(width, height, random.Random(self.seed + 1))
-        self.earth = Globe(radius, EARTH_AXIS, SUN)
+        self.earth = Globe(radius, EARTH_AXIS, SUN, aspect)
         self.earth.place(width, height, *self.center)
-        self.moon = Moon(moon_radius, SUN)
+        self.moon = Moon(moon_radius, SUN, aspect)
         self.sparks.items.clear()
 
     def _moon(self):
@@ -807,7 +824,7 @@ class OrbitScene:
             self.stardust -= 1
             angle, spread = rng.uniform(0, TAU), self.moon.radius * math.sqrt(rng.random())
             self.sparks.emit(
-                cx + x + math.cos(angle) * spread, cy - y + math.sin(angle) * spread,
+                cx + x + math.cos(angle) * spread, cy - y / self.aspect + math.sin(angle) * spread / self.aspect,
                 rng.uniform(-2, 2), rng.uniform(-2, 2), rng.uniform(0.9, 2.2), rng.choice(STARDUST_RGB),
                 front=z >= 0, big=rng.random() < 0.16,
             )
@@ -822,7 +839,7 @@ class OrbitScene:
         self.meteors.draw(buf)
         turn, position = self._moon()
         cx, cy = self.center
-        moon_at = (cx + round(position[0]), cy - round(position[1]))
+        moon_at = (cx + round(position[0]), cy - round(position[1] / self.aspect))
         shadow = self._shadow(position)
         self.earth.render(TAU * t / DAY_SECONDS, int(t * 5), shadow)
         behind = position[2] < 0
@@ -963,6 +980,21 @@ class Terminal:
         size = os.get_terminal_size(self.out_fd)
         return size.columns, size.lines
 
+    def pixel_aspect(self):
+        """How many times taller than wide one drawn pixel is, or None if the terminal does not say.
+
+        A pixel is as wide as a text cell and half as tall. A terminal that knows its size in screen
+        pixels reports it along with its size in cells, and from the two comes the size of a cell.
+        """
+        try:
+            report = fcntl.ioctl(self.out_fd, termios.TIOCGWINSZ, bytes(8))
+        except OSError:
+            return None
+        lines, columns, across, down = struct.unpack("HHHH", report)
+        if not (lines and columns and across and down):
+            return None
+        return (down / lines / 2) / (across / columns)
+
     def keys(self, timeout):
         """Characters typed within `timeout` seconds, or "" if none. Raises EOFError at end of input."""
         ready, _, _ = select.select([self.in_fd], [], [], max(0.0, timeout))
@@ -980,11 +1012,15 @@ HINT_RGB = (120, 124, 150)
 NOTE_RGB = (255, 214, 130)
 SPEEDS = (0.25, 0.5, 1.0, 2.0, 4.0)
 MIN_COLUMNS, MIN_LINES = 24, 9
+# A pixel shape outside this range is taken as a wrong report rather than a real font.
+MIN_ASPECT, MAX_ASPECT = 0.5, 2.0
 
 
 class App:
-    def __init__(self, terminal, screen, scene, fps):
+    def __init__(self, terminal, screen, scene, fps, aspect=None):
         self.terminal, self.screen, self.scene = terminal, screen, scene
+        self.aspect = aspect  # how tall a pixel is for its width; None asks the terminal at every resize
+        self.pixel = 1.0
         self.interval = 1 / fps
         self.running = True
         self.paused = False
@@ -1044,12 +1080,13 @@ class App:
         if self.resized:
             self.resized = False
             screen.resize(*self.terminal.size())
+            self.pixel = min(MAX_ASPECT, max(MIN_ASPECT, self.aspect or self.terminal.pixel_aspect() or 1.0))
         if screen.columns < MIN_COLUMNS or screen.lines < MIN_LINES:
             screen.present([0] * (screen.width * screen.height), ("window too small", NOTE_RGB))
             return
         scene = self.scene
-        if scene.size != (screen.width, screen.height):
-            scene.layout(screen.width, screen.height)
+        if (scene.size, scene.aspect) != ((screen.width, screen.height), self.pixel):
+            scene.layout(screen.width, screen.height, self.pixel)
         if not self.paused:
             scene.update(dt * SPEEDS[self.speed])
         screen.present(scene.render(), self._status(now))
@@ -1093,6 +1130,11 @@ def main():
         help="24-bit color, or the 256-color palette for terminals without it (default: read COLORTERM)",
     )
     parser.add_argument("--seed", type=int, default=7, help="seed for the stars, the nebula and the shooting stars")
+    parser.add_argument(
+        "--aspect", type=float,
+        help="how many times taller than wide one pixel is; by default the terminal is asked, and 1 is used "
+        "when it does not say",
+    )
     args = parser.parse_args()
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         sys.exit("gravitty draws on a terminal; run it directly, not through a pipe.")
@@ -1106,6 +1148,7 @@ def main():
         # The nebula is all dark tints, which the 256-color palette can only show as gray blotches.
         OrbitScene(args.seed, nebula=truecolor),
         min(60, max(5, args.fps)),
+        args.aspect,
     )
     app.run()
 

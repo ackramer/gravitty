@@ -26,10 +26,13 @@ It needs Python 3 and a Unix terminal, and uses only the standard library. It wa
 | `--fps N` | frames per second, 5 to 60 (default 30) |
 | `--colors auto\|true\|256` | 24-bit color or the 256-color palette; `auto` picks 24-bit when `COLORTERM` is `truecolor` or `24bit` |
 | `--seed N` | seed for the stars, the nebula and the shooting stars (default 7) |
+| `--aspect N` | how many times taller than wide one pixel is; by default the terminal is asked, and 1 is used when it does not say |
 
 ## How a terminal shows pixels
 
 **Two pixels per cell.** A cell holds the character `▀` (upper half block). Its foreground color paints the top half of the cell and its background color shows through the bottom half, so each cell is two stacked pixels with independent colors. When both pixels have the same color, the cell is sent as a space with only its background set. The last line of the terminal is kept for status text, so a terminal of C columns and L lines gives a canvas of C × 2(L − 1) pixels: 80×24 becomes 80×46.
+
+**Pixel shape.** A pixel is as wide as a cell and half as tall, so it is square only when the font's cells are exactly twice as tall as they are wide. With cells of 14×36 screen pixels, for example, a pixel is 14×18, and a disc that is as many pixels tall as it is wide comes out 29% too tall. Many terminals report their size in screen pixels next to their size in cells, and tmux passes that on. From the two the script works out how tall a pixel is for its width, and it draws the Earth and the Moon over that many fewer or more rows, so that they are round on screen. It asks again whenever the window changes size. A terminal that does not report its size in pixels is taken to have square pixels, and `--aspect` sets the shape by hand.
 
 **One frame.** A frame is a flat list of colors, one packed `0xRRGGBB` integer per pixel. Each frame starts as a copy of the scene's fixed backdrop, and everything that moves is drawn over it from back to front.
 
@@ -53,7 +56,7 @@ A band changes the hue as well as the brightness. On the Earth the brightest ban
 
 ### The stage
 
-World coordinates have x toward screen right, y up, and z toward the viewer. The projection is orthographic: a point is drawn at its x and y, and z only decides what is in front. Nothing shrinks with distance.
+World coordinates have x toward screen right, y up, and z toward the viewer. The projection is orthographic: a point is drawn at its x and y, and z only decides what is in front. Nothing shrinks with distance. Distances are counted in pixel widths. Where a pixel is not square, a height is divided by the pixel's height-to-width ratio to give rows.
 
 The Moon's orbit is a circle. The viewer sits 11° above the plane of that circle, so on screen it is an ellipse as wide as the circle and 19% as tall. Two unit vectors span the plane: `E1 = (1, 0, 0)` points to screen right, and `E2 = (0, −sin 11°, cos 11°)` points toward the viewer and slightly down. The plane's normal, `N = (0, cos 11°, sin 11°)`, is the scene's north.
 
@@ -61,7 +64,7 @@ A direction in the plane is given by an **orbit angle** θ, as `sin θ · E1 + c
 
 | Size | Rule | On a 160×40 terminal |
 |---|---|---|
-| Earth's radius, R | the smaller of 30% of the canvas height and 17% of its width | 23 pixels |
+| Earth's radius, R | the smaller of 30% of the canvas height and 17% of its width, both in pixel widths | 23 pixels |
 | Moon's radius | 0.27 R | 6 pixels |
 | Orbit radius, a | 2.9 R, or less when the canvas is too narrow for that | 66.7 pixels |
 
@@ -223,4 +226,4 @@ Each map cell is one byte. The three maps are compressed with zlib and written a
 | `OrbitScene` | The scene: where things are at a given time, and the order they are drawn in. |
 | `Starfield`, `Meteors`, `Sparks`, `space_backdrop` | The sky and everything that twinkles. |
 | `Screen` | Turns a frame into terminal codes, sending only the cells that changed. |
-| `Terminal`, `App` | Terminal setup and restore, keys, timing, resizing. |
+| `Terminal`, `App` | Terminal setup and restore, the shape of a pixel, keys, timing, resizing. |
