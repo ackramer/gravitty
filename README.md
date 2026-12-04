@@ -1,10 +1,10 @@
 <h1 align="center"><img src="docs/title.gif" alt="gravitty" width="800"></h1>
 
-A pixel-art animation for a color terminal, in one Python script with no dependencies. The Moon circles a turning Earth, with clouds, city lights on the night side, and an eclipse of each kind on every lap. The name is gravity plus tty.
+A pixel-art animation for a color terminal, in one Python script with no dependencies. The Moon circles a turning Earth, with clouds, city lights on the night side, and an eclipse of each kind on every orbit. The name is gravity plus tty.
 
-![One lap of the Moon around the Earth: its shadow crosses the Earth, it passes in front of the Earth, turns copper red in the Earth's shadow, and passes behind](docs/orbit.gif)
+![One orbit of the Moon around the Earth: its shadow crosses the Earth, it passes in front of the Earth, turns copper red in the Earth's shadow, and passes behind](docs/orbit.gif)
 
-The pictures in this file are drawn by the script's own code at 160×78 pixels, the canvas of a 160-column, 40-line terminal, enlarged five times. The animation is one lap of the Moon, 28 seconds at 10 frames a second, with the line the script keeps for status text shown under the canvas. A GIF holds 256 colors, so the animation's several thousand are fitted to a palette in which the commonest keep their exact value. `tools/make_docs.py` redraws all of them.
+The pictures in this file are drawn by the script's own code at 160×78 pixels, the canvas of a 160-column, 40-line terminal, enlarged five times. The animation is one orbit of the Moon, 28 seconds at 10 frames a second, with the line the script keeps for status text shown under the canvas. A GIF holds 256 colors, so the animation's several thousand are fitted to a palette in which the commonest keep their exact value. `tools/make_docs.py` redraws all of them.
 
 ## Running it
 
@@ -94,7 +94,7 @@ It stands at the left of the screen, 15° toward the viewer from straight left, 
 Two things follow from this direction.
 
 - **Phase.** A sphere lit from a direction whose z part is 0.270 shows (1 + 0.270) / 2 = 63.5% of its disc lit. The Earth and the Moon therefore always appear lit from the left and a little more than half full.
-- **Eclipses on every lap.** The Sun is 5° out of the orbit plane and the Moon is 2.9 Earth radii away, so at its closest the Moon passes 2.9 × sin 5° = 0.25 Earth radii from the center line of the Earth's shadow, well inside it. The real Moon's orbit is tilted by about the same 5°, but the real Moon is 60 Earth radii away, which can put it more than 5 Earth radii from that line. That is why real eclipses are rare and these are not.
+- **Eclipses on every orbit.** The Sun is 5° out of the orbit plane and the Moon is 2.9 Earth radii away, so at its closest the Moon passes 2.9 × sin 5° = 0.25 Earth radii from the center line of the Earth's shadow, well inside it. The real Moon's orbit is tilted by about the same 5°, but the real Moon is 60 Earth radii away, which can put it more than 5 Earth radii from that line. That is why real eclipses are rare and these are not.
 
 ### The Earth
 
@@ -137,16 +137,16 @@ Both shadows are straight cylinders that point away from the Sun, each with a fu
 
 ![The Moon at the right of the Earth, turned copper red](docs/lunar-eclipse.png)
 
-**One lap** on a 160×40 terminal at normal speed:
+**One orbit** on a 160×40 terminal at normal speed:
 
-| Seconds into the lap | Orbit angle | What happens |
+| Seconds into the orbit | Orbit angle | What happens |
 |---|---|---|
 | 0 | 235° | The Moon starts at the left, on the far side of its orbit. |
 | 1.8 to 6.0 | 258° to 312° | The Moon's shadow crosses the Earth from left to right. The status line reads "solar eclipse". |
 | 9.7 | 0° | The Moon crosses in front of the Earth. |
 | 16.7 to 19.1 | 90° to 120° | The Moon is deep in the Earth's shadow and turns copper. The status line reads "lunar eclipse". |
 | 23.7 | 180° | The Moon passes behind the Earth. |
-| 28 | 235° | The lap repeats. |
+| 28 | 235° | The orbit repeats. |
 
 ### The sky
 
@@ -163,10 +163,10 @@ Both shadows are straight cylinders that point away from the Sun, each with a fu
 | Moon's radius | 0.27 Earth radii | 0.273 Earth radii |
 | Moon's distance | 2.9 Earth radii | about 60 Earth radii |
 | One turn of the Earth | 40 seconds | 1 day |
-| One lap of the Moon | 28 seconds, so the Earth turns 0.7 times per lap | 27.3 days, so the Earth turns 27 times per lap |
+| One orbit of the Moon | 28 seconds, so the Earth turns 0.7 times per orbit | 27.3 days, so the Earth turns 27 times per orbit |
 | Tilt of the Earth's axis | 23.4° from the north of the Moon's orbit | 23.4° from the north of the Earth's own orbit |
 | Sun's height above the Moon's orbit plane | fixed at 5° | swings between 5.1° above and 5.1° below |
-| Eclipses | one solar and one lunar on every lap | four to seven a year, both kinds together |
+| Eclipses | one solar and one lunar on every orbit | four to seven a year, both kinds together |
 
 ### Settings
 
@@ -175,10 +175,10 @@ Every value above is a constant near the top of `gravitty.py`, chosen for how th
 | Constant | Value | What changing it does |
 |---|---|---|
 | `VIEW_TILT` | 11° | A larger angle opens the orbit's ellipse, and the Moon passes farther above and below the Earth. |
-| `SUN` | orbit angle 285°, 5° above the plane | The orbit angle sets the phase and where on the lap the eclipses fall. With the Sun more than about 16° above the plane, the Moon no longer goes fully into the Earth's shadow, and beyond about 30° both shadows miss. |
+| `SUN` | orbit angle 285°, 5° above the plane | The orbit angle sets the phase and where in the orbit the eclipses fall. With the Sun more than about 16° above the plane, the Moon no longer goes fully into the Earth's shadow, and beyond about 30° both shadows miss. |
 | `EARTH_AXIS` | 23.4° toward orbit angle 65° | Sets which way the globe leans and which latitudes face the viewer and the Sun. |
 | `DAY_SECONDS` | 40 | Seconds for one turn of the Earth. |
-| `MOON_SECONDS` | 28 | Seconds for one lap of the Moon. |
+| `MOON_SECONDS` | 28 | Seconds for one orbit of the Moon. |
 | `MOON_START` | 235° | Where on its orbit the Moon begins. |
 | `CLOUD_DRIFT` | 1.1 | How fast the cloud layer turns relative to the ground. |
 | `PLANET_BANDS`, `BAND_EDGE` | six light levels, 2.5 | Where the light bands sit and how much of each step between them is dithered. |
