@@ -138,6 +138,12 @@ DAY_SECONDS = 40.0      # one turn of the Earth
 MOON_SECONDS = 28.0     # one lap of the Moon
 MOON_START = math.radians(235)
 CLOUD_DRIFT = 1.1       # clouds turn slightly faster than the ground and so drift east
+# The hurricane that the h key shows: off the northeast coast of the United States, drawn about
+# twice the size of a large real storm so that its eye and rain bands show at this resolution.
+HURRICANE_LAT, HURRICANE_LON = 38.0, -68.0   # degrees, west negative
+HURRICANE_RADIUS = 14.0  # degrees of arc from the eye to the edge of its cloud
+HURRICANE_EYE = 1.0      # degrees of arc from the center of the eye to its wall, at least most of a pixel's height
+HURRICANE_TURN = 20.0    # seconds for one turn of the storm
 
 # -------------------------------------------------------------------------------------- maps
 
@@ -346,6 +352,63 @@ def earth_tables():
     return tables
 
 
+class Hurricane:
+    """A hurricane fixed to the ground, as it looks from orbit: round, with rain bands that turn counterclockwise.
+
+    Around a clear eye lies a solid disc of cloud, the dense overcast, inside a halo of thinner
+    cloud that narrow rain bands curl through, one of them long. Points are given by their
+    offset from the eye in radians of arc, east and north. Seen from above, the bands trail
+    clockwise outward and the whole pattern turns counterclockwise, the way storms north of the
+    equator do.
+    """
+
+    OVERCAST = 0.42   # the dense overcast reaches this share of the radius, give or take its ragged edge
+    BANDS = 4         # narrow rain bands in the halo
+    TAIL = 1.0        # how strongly one of them stands out, as the long band of a real storm does
+    WIND = 2.2        # how tightly the bands wind: radians of turn per unit of log distance
+    CLEAR = 1.3       # ordinary clouds are cleared out to this many radii, so the storm stands apart
+    THICK, THIN = 0.35, -0.9  # pattern values in the halo above which the cloud is thick, or thin
+
+    def __init__(self, seed):
+        self.lat, self.lon = math.radians(HURRICANE_LAT), math.radians(HURRICANE_LON)
+        self.radius = math.radians(HURRICANE_RADIUS)
+        self.reach = self.radius * self.CLEAR
+        self.noise = ValueNoise(seed + 11)
+
+    def _texture(self, rho, angle):
+        """Ragged cloud texture, 0 to 1, in coordinates that turn with the storm."""
+        return self.noise.fbm(4 + 3 * rho * math.cos(angle), 4 + 3 * rho * math.sin(angle), 3)
+
+    def eye(self, pixel):
+        """The eye's radius and the eyewall's width, each kept to about a pixel at least."""
+        return max(math.radians(HURRICANE_EYE), 0.8 * pixel), max(0.12 * self.radius, pixel)
+
+    def cloud(self, east, north, t, pixel):
+        """The storm's cloud at a point: 0 clear, 1 thin, 2 thick.
+
+        `t` is the scene time in seconds and `pixel` the arc one pixel spans, which keeps the
+        eye and the eyewall about a pixel wide at least on a small globe.
+        """
+        r = math.hypot(east, north)
+        eye, wall = self.eye(pixel)
+        if r < eye:
+            return 0
+        if r < eye + wall:
+            return 2
+        rho = r / self.radius
+        bearing = math.atan2(north, east)
+        turn = TAU * t / HURRICANE_TURN
+        rough = self._texture(rho, bearing - turn)
+        if rho > 0.9 + 0.5 * (rough - 0.5):
+            return 0
+        if rho < self.OVERCAST + 0.12 * (rough - 0.5):
+            return 2
+        spiral = bearing + self.WIND * math.log(rho) - turn
+        band = math.cos(self.BANDS * spiral) + self.TAIL * math.cos(spiral)
+        value = band + 1.2 * (rough - 0.5) - 1.6 * (rho - self.OVERCAST)
+        return 2 if value > self.THICK else 1 if value > self.THIN else 0
+
+
 class Globe:
     """The Earth as a sphere rasterized once.
 
@@ -373,6 +436,7 @@ class Globe:
         self.rim = []          # 0 to 2: how much atmosphere the line of sight crosses
         self.table_index = []  # the rim and light-band part of each pixel's color-table index
         self.normals = []
+        self.lats, self.lons = [], []  # each pixel's latitude and longitude before rotation, radians
         self.glints = []       # (pixel number, strength) where open water can mirror the Sun
         r = radius
         rows = math.ceil(r / aspect)
@@ -401,10 +465,16 @@ class Globe:
                 self.rim.append(rim)
                 self.table_index.append((rim * BAND_COUNT + band_of(intensity, dither, PLANET_BANDS)) * BAND_STRIDE)
                 self.normals.append((nx, ny, nz))
+                self.lats.append(lat)
+                self.lons.append(lon)
         self.colors = []
         self.slices = []
         self.halo = []
         self._shown = None
+        self._plain = []        # the colors without the hurricane
+        self._lookup = None     # (color table, table indexes, surface shift) behind _plain
+        self._storm_band = None  # (storm, pixels within its reach in latitude)
+        self._storm_points = None  # (storm, column shift, points)
 
     def place(self, width, height, cx, cy):
         """Fix where the globe sits on a canvas and precompute what drawing it needs."""
@@ -434,32 +504,75 @@ class Globe:
                     rgb = mix((255, 138, 96), (96, 172, 255), max(0.0, min(1.0, sun * 2.5 + 0.35)))
                     self.halo.append((y * width + x, *rgb, strength))
 
-    def render(self, spin, tick, shadow=None):
+    def render(self, spin, tick, shadow=None, storm=None, t=0.0):
         """Recolor the globe for a rotation angle.
 
         `shadow` is the Moon's (x, y, z, radius) relative to the globe's center when its shadow
-        may fall on the globe.
+        may fall on the globe. `storm` is a Hurricane to draw at scene time `t`, or None.
         """
         surface_shift = MAP_W - int(spin / TAU * MAP_W) % MAP_W
         cloud_shift = MAP_W - int(spin * CLOUD_DRIFT / TAU * MAP_W) % MAP_W
         shown = (surface_shift, cloud_shift, tick & 3, shadow)
-        if shown == self._shown:
+        if shown != self._shown:
+            self._shown = shown
+            table = earth_tables()[tick & 3]
+            surface, clouds = earth_maps()
+            index = self.table_index if shadow is None else self._shadowed(shadow)
+            self._lookup = (table, index, surface_shift)
+            self._plain = colors = [
+                table[k + clouds[m + cloud_shift] + surface[m + surface_shift]] for k, m in zip(index, self.map_index)
+            ]
+            for i, shine in self.glints:
+                m = self.map_index[i]
+                in_daylight = index[i] // BAND_STRIDE % BAND_COUNT >= 3
+                if in_daylight and surface[m + surface_shift] <= COAST and not clouds[m + cloud_shift]:
+                    # A solid core, thinning into scattered glitter that reshuffles on every tick.
+                    sparkle = shine + ((i * 37 + tick * 11) & 15) / 36
+                    if sparkle > 0.45:
+                        colors[i] = GLINT[2 if sparkle > 0.95 else 1 if sparkle > 0.62 else 0]
+        if storm is None:
+            self.colors = self._plain
             return
-        self._shown = shown
-        table = earth_tables()[tick & 3]
-        surface, clouds = earth_maps()
-        index = self.table_index if shadow is None else self._shadowed(shadow)
-        self.colors = colors = [
-            table[t + clouds[m + cloud_shift] + surface[m + surface_shift]] for t, m in zip(index, self.map_index)
-        ]
-        for i, shine in self.glints:
-            m = self.map_index[i]
-            in_daylight = index[i] // BAND_STRIDE % BAND_COUNT >= 3
-            if in_daylight and surface[m + surface_shift] <= COAST and not clouds[m + cloud_shift]:
-                # A solid core, thinning into scattered glitter that reshuffles on every tick.
-                sparkle = shine + ((i * 37 + tick * 11) & 15) / 36
-                if sparkle > 0.45:
-                    colors[i] = GLINT[2 if sparkle > 0.95 else 1 if sparkle > 0.62 else 0]
+        # The storm's pixels take its cloud in place of the cloud map's; it turns at every frame.
+        table, index, surface_shift = self._lookup
+        surface = earth_maps()[0]
+        pixel = max(1.0, self.aspect) / self.radius  # the longer side of a pixel, as an arc
+        points = self.storm_points(spin, storm)
+        # Toward the edge of the disc a pixel spans more arc than the eye, so the eye could fall
+        # between pixels: the pixel nearest it is always clear.
+        nearest = min(points, key=lambda p: p[1] * p[1] + p[2] * p[2], default=None)
+        if nearest is not None and math.hypot(nearest[1], nearest[2]) >= sum(storm.eye(pixel)):
+            nearest = None
+        self.colors = colors = self._plain[:]
+        for point in points:
+            i, east, north = point
+            cloud = 0 if point is nearest else storm.cloud(east, north, t, pixel)
+            colors[i] = table[index[i] + cloud * CLOUD_STRIDE + surface[self.map_index[i] + surface_shift]]
+
+    def storm_points(self, spin, storm):
+        """The pixels within the storm's reach at a rotation angle: (pixel number, east, north).
+
+        East and north are the pixel's offset from the eye in radians of arc. The storm moves
+        with the ground, a whole map column at a time, so it keeps to its patch of ocean.
+        """
+        if self._storm_band is None or self._storm_band[0] is not storm:
+            band = [i for i, lat in enumerate(self.lats) if abs(lat - storm.lat) <= storm.reach]
+            self._storm_band = (storm, band)
+        column = int(spin / TAU * MAP_W) % MAP_W
+        cached = self._storm_points
+        if cached and cached[0] is storm and cached[1] == column:
+            return cached[2]
+        ground = column * TAU / MAP_W
+        reach = storm.reach * storm.reach
+        points = []
+        for i in self._storm_band[1]:
+            lat = self.lats[i]
+            east = ((self.lons[i] - ground - storm.lon + math.pi) % TAU - math.pi) * math.cos(lat)
+            north = lat - storm.lat
+            if east * east + north * north <= reach:
+                points.append((i, east, north))
+        self._storm_points = (storm, column, points)
+        return points
 
     def _shadowed(self, shadow):
         """Color-table indexes with the Moon's shadow darkening the sunlit side."""
@@ -771,9 +884,11 @@ class Sparks:
 class OrbitScene:
     """The Moon circling a turning Earth."""
 
-    def __init__(self, seed, nebula=True):
+    def __init__(self, seed, nebula=True, hurricane=False):
         self.seed = seed
         self.nebula = nebula
+        self.hurricane = Hurricane(seed)
+        self.show_hurricane = hurricane
         self.rng = random.Random(seed)
         self.time = 0.0
         self.size = None
@@ -841,7 +956,8 @@ class OrbitScene:
         cx, cy = self.center
         moon_at = (cx + round(position[0]), cy - round(position[1] / self.aspect))
         shadow = self._shadow(position)
-        self.earth.render(TAU * t / DAY_SECONDS, int(t * 5), shadow)
+        storm = self.hurricane if self.show_hurricane else None
+        self.earth.render(TAU * t / DAY_SECONDS, int(t * 5), shadow, storm, t)
         behind = position[2] < 0
         self.sparks.draw(buf, width, height, t, front=False)
         if behind:
@@ -1093,7 +1209,7 @@ class App:
 
     def _status(self, now):
         if now < self.hints_until:
-            return (" gravitty   p pause  +/- speed  q quit", HINT_RGB)
+            return (" gravitty   p pause  +/- speed  h hurricane  q quit", HINT_RGB)
         if self.paused:
             return (" paused", NOTE_RGB)
         if now < self.note_until:
@@ -1118,6 +1234,9 @@ class App:
             elif char in "+=-_":
                 self.speed = min(len(SPEEDS) - 1, max(0, self.speed + (1 if char in "+=" else -1)))
                 self._say(f"speed {SPEEDS[self.speed]:g}x", now)
+            elif char in "hH":
+                self.scene.show_hurricane = not self.scene.show_hurricane
+                self._say(f"hurricane {'on' if self.scene.show_hurricane else 'off'}", now)
             else:
                 self.hints_until = now + 6  # any other key brings the key hints back
 
@@ -1130,6 +1249,9 @@ def main():
         help="24-bit color, or the 256-color palette for terminals without it (default: read COLORTERM)",
     )
     parser.add_argument("--seed", type=int, default=7, help="seed for the stars, the nebula and the shooting stars")
+    parser.add_argument(
+        "--hurricane", action="store_true", help="start with the hurricane off the US northeast coast shown (key h)"
+    )
     parser.add_argument(
         "--aspect", type=float,
         help="how many times taller than wide one pixel is; by default the terminal is asked, and 1 is used "
@@ -1146,7 +1268,7 @@ def main():
         Terminal(sys.stdin.fileno(), out_fd),
         Screen(functools.partial(send, out_fd), truecolor),
         # The nebula is all dark tints, which the 256-color palette can only show as gray blotches.
-        OrbitScene(args.seed, nebula=truecolor),
+        OrbitScene(args.seed, nebula=truecolor, hurricane=args.hurricane),
         min(60, max(5, args.fps)),
         args.aspect,
     )

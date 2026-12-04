@@ -1,6 +1,6 @@
 <h1 align="center"><img src="docs/title.gif" alt="gravitty" width="800"></h1>
 
-A pixel-art animation for a color terminal, in one Python script with no dependencies. The Moon circles a turning Earth, with clouds, city lights on the night side, and an eclipse of each kind on every orbit. The name is gravity plus tty.
+A pixel-art animation for a color terminal, in one Python script with no dependencies. The Moon circles a turning Earth, with clouds, city lights on the night side, and an eclipse of each kind on every orbit. At the press of a key, a hurricane turns off the US East Coast. The name is gravity plus tty.
 
 ![One orbit of the Moon around the Earth: its shadow crosses the Earth, it passes in front of the Earth, turns copper red in the Earth's shadow, and passes behind](docs/orbit.gif)
 
@@ -18,6 +18,7 @@ It needs Python 3 and a Unix terminal, and uses only the standard library. It wa
 |---|---|
 | `p` | pause |
 | `+`, `-` | faster, slower: 0.25×, 0.5×, 1×, 2×, 4× |
+| `h` | hurricane on or off |
 | `Ctrl-L` | repaint the whole screen |
 | `q` or `Esc` | quit |
 
@@ -26,6 +27,7 @@ It needs Python 3 and a Unix terminal, and uses only the standard library. It wa
 | `--fps N` | frames per second, 5 to 60 (default 30) |
 | `--colors auto\|true\|256` | 24-bit color or the 256-color palette; `auto` picks 24-bit when `COLORTERM` is `truecolor` or `24bit` |
 | `--seed N` | seed for the stars, the nebula and the shooting stars (default 7) |
+| `--hurricane` | start with the hurricane shown |
 | `--aspect N` | how many times taller than wide one pixel is; by default the terminal is asked, and 1 is used when it does not say |
 
 ## How a terminal shows pixels
@@ -119,6 +121,24 @@ Each map row is stored twice over, so the shifted lookup never has to wrap. Colo
 | Atmosphere | Near the limb the surface is tinted sky blue by day, orange at the day-night line and violet in twilight. Outside the limb, a glow about a tenth of the Earth's radius deep is added on the sunlit side. |
 | Sun glint | Open, cloud-free water turns pale blue to white near the point that mirrors the Sun toward the viewer, where the surface normal is `h = normalize(SUN + (0, 0, 1))`. The strength is `(n · h)^140`, and its scattered pixels reshuffle five times a second. |
 
+### The hurricane
+
+The `h` key puts a hurricane off the northeast coast of the United States, with its eye at 38°N, 68°W. It is drawn for clarity rather than to scale: 28° of arc across, about twice the size of a large real storm, so that its parts show at this resolution.
+
+**Its pattern.** It is drawn the way a hurricane looks from orbit: round, a solid disc of cloud around the eye inside a halo of thinner cloud, with rain bands curling through the halo. A point's place in the storm is its distance r from the eye, as a share ρ of the storm's radius, and its bearing θ, counterclockwise from east. From the middle out:
+
+| Part | Where | Cloud |
+|---|---|---|
+| Eye | out to 1° of arc, and never less than most of a pixel's height | clear: the ocean shows |
+| Eyewall | the next 12% of the radius, and at least a pixel's height | thick |
+| Dense overcast | out to about 0.42 of the radius, with a ragged edge | thick |
+| Halo | out to about 0.9 of the radius, with a ragged edge | thin, and thick along the rain bands |
+| Clear ring | out to 1.3 radii | the ordinary clouds are cleared, so the storm stands apart |
+
+With `s = θ + 2.2 · ln ρ − 2π · t / 20 s`, the bands follow `cos(4s) + cos(s)`: four narrow bands, and the second term makes one of them stand out as the long band of a real storm does. Moving outward along a band, θ falls, so the bands trail clockwise; as time passes θ rises, so the whole pattern turns counterclockwise, once every 20 seconds, the way storms north of the equator turn seen from above. A smooth noise texture that turns with the storm roughens the bands and the edges of the overcast and the halo.
+
+**On the globe.** When the scene is laid out, every pixel of the disc keeps its latitude and longitude. The storm moves with the ground one map column at a time, so it keeps to its patch of ocean. For the pixels within 1.3 radii of the eye, its cloud takes the place of the cloud map's in the color-table lookup, so the storm has the six light bands, darkens at night and under the Moon's shadow, and hides the city lights below it. Toward the edge of the disc a pixel spans more arc than the eye, so the pixel nearest the eye is always drawn clear. The storm turns into view over the top of the disc, left of the middle, and stays in sunlight until just past the middle, about a third of every turn.
+
 ### The Moon
 
 The Moon is a sphere with 0.27 times the Earth's radius. It carries a 96×48 map with four brightness levels, from the dark seas to the bright crater rays. It is lit by the same Sun and shaded with the same six bands, and its night side is a faint blue-gray, for earthshine.
@@ -167,6 +187,7 @@ Both shadows are straight cylinders that point away from the Sun, each with a fu
 | Tilt of the Earth's axis | 23.4° from the north of the Moon's orbit | 23.4° from the north of the Earth's own orbit |
 | Sun's height above the Moon's orbit plane | fixed at 5° | swings between 5.1° above and 5.1° below |
 | Eclipses | one solar and one lunar on every orbit | four to seven a year, both kinds together |
+| Hurricane | 28° of arc across, about 3,100 km; it turns once every 20 seconds | a large storm's cloud spans about 1,000 to 1,500 km; the winds around the eye go round in about an hour, which the scene's clock would make 2 seconds |
 
 ### Settings
 
@@ -181,6 +202,10 @@ Every value above is a constant near the top of `gravitty.py`, chosen for how th
 | `MOON_SECONDS` | 28 | Seconds for one orbit of the Moon. |
 | `MOON_START` | 235° | Where on its orbit the Moon begins. |
 | `CLOUD_DRIFT` | 1.1 | How fast the cloud layer turns relative to the ground. |
+| `HURRICANE_LAT`, `HURRICANE_LON` | 38°N, 68°W | Where the hurricane's eye sits. |
+| `HURRICANE_RADIUS` | 14° | How far from the eye its cloud reaches. Much smaller and the eye and bands no longer show. |
+| `HURRICANE_EYE` | 1° | The eye's radius, never less than most of a pixel's height. |
+| `HURRICANE_TURN` | 20 | Seconds for one turn of the storm. |
 | `PLANET_BANDS`, `BAND_EDGE` | six light levels, 2.5 | Where the light bands sit and how much of each step between them is dithered. |
 
 ## Sources
@@ -225,6 +250,7 @@ Each map cell is one byte. The three maps are compressed with zlib and written a
 | In `gravitty.py` | What it does |
 |---|---|
 | `Globe` | The Earth: per-pixel geometry worked out once, then recolored by table lookup. |
+| `Hurricane` | The storm's cloud at a point, by its offset from the eye and the time. |
 | `Moon` | The Moon's sphere, its map shift and the lunar eclipse. |
 | `OrbitScene` | The scene: where things are at a given time, and the order they are drawn in. |
 | `Starfield`, `Meteors`, `Sparks`, `space_backdrop` | The sky and everything that twinkles. |
