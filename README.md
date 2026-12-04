@@ -1,13 +1,8 @@
 # gravitty
 
-Two pixel-art animations for a color terminal, in one Python script with no dependencies. The name is gravity plus tty: both scenes are gravity at work, drawn in a terminal.
+A pixel-art animation for a color terminal, in one Python script with no dependencies. The Moon circles a turning Earth, with clouds, city lights on the night side, and an eclipse of each kind on every lap. The name is gravity plus tty.
 
-- **orbit**: the Moon circling a turning Earth, with clouds, city lights on the night side, and an eclipse of each kind on every lap.
-- **bounce**: glossy balls bouncing in lunar gravity on the Moon's surface while the Earth hangs overhead.
-
-![The orbit scene: the Earth showing Africa and Arabia, city lights in India on the night side, and the Moon to the left](docs/orbit.png)
-
-![The bounce scene: three colored balls above a cratered gray surface, with the Earth in a starry sky](docs/bounce.png)
+![The Earth showing Africa and Arabia, city lights in India on the night side, and the Moon to the left](docs/orbit.png)
 
 The pictures in this file are frames drawn by the script's own scene code at 160×78 pixels, the canvas of a 160-column, 40-line terminal, enlarged six times. `tools/make_docs.py` redraws them.
 
@@ -15,28 +10,22 @@ The pictures in this file are frames drawn by the script's own scene code at 160
 
 ```
 ./gravitty.py
-./gravitty.py --scene bounce
 ```
 
 It needs Python 3 and a Unix terminal, and uses only the standard library. It was tested with Python 3.15 on macOS, inside tmux 3.6a.
 
 | Key | Action |
 |---|---|
-| `1`, `2` | show orbit, show bounce |
-| `space` | swap scenes |
 | `p` | pause |
 | `+`, `-` | faster, slower: 0.25×, 0.5×, 1×, 2×, 4× |
-| `b` | in bounce, add a ball (up to 7) |
-| `k` | in bounce, kick every ball upward |
 | `Ctrl-L` | repaint the whole screen |
 | `q` or `Esc` | quit |
 
 | Option | Meaning |
 |---|---|
-| `--scene orbit\|bounce` | scene to open with (default `orbit`) |
 | `--fps N` | frames per second, 5 to 60 (default 30) |
 | `--colors auto\|true\|256` | 24-bit color or the 256-color palette; `auto` picks 24-bit when `COLORTERM` is `truecolor` or `24bit` |
-| `--seed N` | seed for the stars, the ground and the balls (default 7) |
+| `--seed N` | seed for the stars, the nebula and the shooting stars (default 7) |
 
 ## How a terminal shows pixels
 
@@ -44,7 +33,7 @@ It needs Python 3 and a Unix terminal, and uses only the standard library. It wa
 
 **One frame.** A frame is a flat list of colors, one packed `0xRRGGBB` integer per pixel. Each frame starts as a copy of the scene's fixed backdrop, and everything that moves is drawn over it from back to front.
 
-**Only changes are sent.** `Screen` keeps the previous frame and compares. A row of cells that did not change is skipped whole. For the rest it moves the cursor to each changed cell and sends a color code only when the color differs from the one sent last. The update is wrapped in synchronized-update markers (`CSI ? 2026 h` and `l`), so a terminal that knows them paints the frame in one step. On a 120×40 terminal a full repaint is 70 to 76 KB, and a typical later frame is about 3 KB in orbit and 10 KB in bounce.
+**Only changes are sent.** `Screen` keeps the previous frame and compares. A row of cells that did not change is skipped whole. For the rest it moves the cursor to each changed cell and sends a color code only when the color differs from the one sent last. The update is wrapped in synchronized-update markers (`CSI ? 2026 h` and `l`), so a terminal that knows them paints the frame in one step. On a 120×40 terminal a full repaint is about 76 KB, and a typical later frame is about 3 KB.
 
 **Color depth.** With 24-bit color every pixel is sent as its exact RGB value. Otherwise each color is mapped to the nearest entry of the xterm 256-color palette (the 6×6×6 color cube or the gray ramp), and the nebula is left out, because that palette has no dark tints to draw it with.
 
@@ -56,9 +45,9 @@ It needs Python 3 and a Unix terminal, and uses only the standard library. It wa
 
 Smooth shading reads as a blurry photograph at this resolution, so light is reduced to **six bands** of flat color. The light level at a point on a sphere is the cosine of the angle between the surface and the Sun: 1 facing the Sun, 0 edge-on, negative on the night side. Each band has a center level, and two neighboring bands meet halfway between their centers. Only the middle 40% of each step is dithered, with a 4×4 ordered (Bayer) pattern, so a boundary shows as a short checkered texture and the rest of each band stays flat.
 
-A band changes the hue as well as the brightness. On the Earth the brightest band is warmed slightly, the band on the day side of the day-night line carries an orange sunset tint, the band on its night side a violet twilight tint, and night has its own palette. On the balls, shadows lean toward violet and highlights toward warm yellow.
+A band changes the hue as well as the brightness. On the Earth the brightest band is warmed slightly, the band on the day side of the day-night line carries an orange sunset tint, the band on its night side a violet twilight tint, and night has its own palette.
 
-## The orbit scene
+## The scene
 
 ![Top view of the orbit: sunlight arrives from the lower left, the Earth's shadow points to the upper right, and the Moon is marked at orbit angles 0, 105, 180, 235 and 285 degrees](docs/orbit-geometry.svg)
 
@@ -191,33 +180,6 @@ Every value above is a constant near the top of `gravitty.py`, chosen for how th
 | `CLOUD_DRIFT` | 1.1 | How fast the cloud layer turns relative to the ground. |
 | `PLANET_BANDS`, `BAND_EDGE` | six light levels, 2.5 | Where the light bands sit and how much of each step between them is dithered. |
 
-## The bounce scene
-
-### The setting
-
-The Earth in the sky is the same globe as in the orbit scene, drawn smaller and lit by this scene's own Sun, `normalize(−0.62, 0.34, 0.70)`: low on the left and somewhat toward the viewer.
-
-The ground is drawn once for each canvas size. The horizon is 64% of the way down, with a slightly uneven skyline. A row d pixels below the horizon samples a noise pattern at `(x − center) / d` across and `1 / d` in depth, which is how a flat plane looks in perspective, so the pattern gets finer toward the horizon. The noise picks one of four grays. Craters are ellipses that grow larger and rounder toward the bottom edge, shaded for light from the left: the wall nearest the Sun is dark, the far wall is lit, and the sunward side of the raised rim is bright.
-
-### The motion
-
-Unlike the Moon's orbit, the balls are moved step by step.
-
-- **Gravity** is constant and set by feel: a fall from the top of a bounce takes 1.15 seconds, which is slow, like a bounce on the Moon. With h the height a ball's center can climb, `g = 2h / (1.15 s)²`.
-- **Stepping.** Each frame is split into steps of at most 12 ms. A step adds `g · dt` to the downward speed and then moves the ball by its speed.
-- **Edges.** The side walls and the top edge reflect a ball.
-- **Landing.** A ball that reaches the ground is sent back up at its own launch speed, fixed when the ball is made so that it peaks at 60% to 100% of the full height. No energy is lost at the ground, so the bouncing never dies down.
-- **Collisions.** Two overlapping balls that are closing on each other trade the part of their velocities that lies along the line between their centers. That is an elastic collision between equal masses. Both are then pushed apart until they just touch.
-- **Limits.** Sideways speed is kept between 4% and 30% of the canvas width per second, and vertical speed within 1.2 times the launch speed.
-
-### Drawing
-
-- **A ball** is shaded like a small planet: each pixel gets a surface normal and one of six bands, with a white highlight where the normal is within about 15° of the direction that mirrors the Sun toward the viewer. The lowest part of the shadowed side is lifted one band, for sunlight bouncing off the pale ground.
-- **Squash and stretch.** A ball is up to 5% taller at full speed. At the moment of landing it is 30% flatter with its underside still on the ground, and it eases back over 0.22 seconds. Its width grows as its height shrinks.
-- **Color.** Each ball's hue drifts around the color wheel once every 56 seconds. New balls start 0.382 of a turn apart, the golden angle, which keeps neighbors far apart in hue.
-- **Shadows.** A flattened ellipse on the ground slides to the right by half the ball's height, because the Sun is low on the left. It is drawn by copying in a darkened version of the ground.
-- **Sparkles.** A ball trails 22 sparks a second in its own color. A landing throws up 16 sparks of dust that fall back under 0.8 g. Two balls meeting give off 8. A spark is one pixel that adds light, flickers and fades, and about one in five grows four short arms while it is bright.
-
 ## Sources
 
 ### Maps
@@ -258,7 +220,7 @@ Each map cell is one byte. The three maps are compressed with zlib and written a
 |---|---|
 | `Globe` | The Earth: per-pixel geometry worked out once, then recolored by table lookup. |
 | `Moon` | The Moon's sphere, its map shift and the lunar eclipse. |
-| `OrbitScene`, `BounceScene` | The two scenes: where things are at a given time, and the order they are drawn in. |
+| `OrbitScene` | The scene: where things are at a given time, and the order they are drawn in. |
 | `Starfield`, `Meteors`, `Sparks`, `space_backdrop` | The sky and everything that twinkles. |
 | `Screen` | Turns a frame into terminal codes, sending only the cells that changed. |
 | `Terminal`, `App` | Terminal setup and restore, keys, timing, resizing. |

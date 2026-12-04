@@ -3,9 +3,9 @@
 Usage:
     python3 tools/make_docs.py
 
-Writes four frames of the two scenes as PNG files and the top-view diagram of the orbit as an SVG.
+Writes three frames of the scene as PNG files and the top-view diagram of the orbit as an SVG.
 The frames come from the scene code and the diagram's angles from the orbit's constants, so run
-this again after changing how a scene looks, the Sun's direction, the Earth's axis or the Moon's
+this again after changing how the scene looks, the Sun's direction, the Earth's axis or the Moon's
 starting point.
 """
 
@@ -24,18 +24,17 @@ SEED = 7
 # The canvas of a 160-column, 40-line terminal, enlarged so the pixels stay visible on a page.
 WIDTH, HEIGHT, SCALE = 160, 78, 6
 STEP = 1 / 30
-# File name, scene and the moment to show, in seconds from the start.
+# File name and the moment to show, in seconds from the start.
 FRAMES = (
-    ("orbit.png", mb.OrbitScene, 30.0),
-    ("solar-eclipse.png", mb.OrbitScene, 4.8),
-    ("lunar-eclipse.png", mb.OrbitScene, 17.9),
-    ("bounce.png", mb.BounceScene, 7.0),
+    ("orbit.png", 30.0),
+    ("solar-eclipse.png", 4.8),
+    ("lunar-eclipse.png", 17.9),
 )
 
 
-def frame(scene_class, seconds):
-    """The pixels a scene shows after running for a while at 30 steps a second."""
-    scene = scene_class(SEED)
+def frame(seconds):
+    """The pixels the scene shows after running for a while at 30 steps a second."""
+    scene = mb.OrbitScene(SEED)
     scene.layout(WIDTH, HEIGHT)
     for _ in range(round(seconds / STEP)):
         scene.update(STEP)
@@ -222,8 +221,8 @@ def diagram():
 
 def main():
     DOCS.mkdir(exist_ok=True)
-    for name, scene_class, seconds in FRAMES:
-        write_png(DOCS / name, frame(scene_class, seconds))
+    for name, seconds in FRAMES:
+        write_png(DOCS / name, frame(seconds))
         print(f"wrote docs/{name}")
     (DOCS / "orbit-geometry.svg").write_text(diagram(), encoding="utf-8")
     print("wrote docs/orbit-geometry.svg")

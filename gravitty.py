@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""gravitty: two pixel-art animations for a color terminal.
+"""gravitty: a pixel-art animation for a color terminal.
 
-    orbit   the Moon circling a turning Earth, with clouds, city lights and eclipses
-    bounce  glossy balls bouncing in lunar gravity while the Earth hangs overhead
+The Moon circles a turning Earth, with clouds, city lights on the night side and an eclipse of each
+kind on every lap.
 
 Each terminal cell shows two stacked pixels (an upper half block with its own foreground and
 background color), so an 80x24 terminal becomes an 80x46 canvas.
 
-Keys: 1 and 2 pick a scene, space swaps, p pauses, + and - change speed, q quits.
-In bounce, b adds a ball and k kicks them all.
+Keys: p pauses, + and - change speed, q quits.
 
 Sizes, distances and speeds are chosen to look good, not to scale.
 
@@ -18,7 +17,6 @@ Lights, and the Scientific Visualization Studio's CGI Moon Kit. tools/build_maps
 
 import argparse
 import base64
-import colorsys
 import functools
 import math
 import os
@@ -56,11 +54,6 @@ def scaled(rgb, k):
     return (rgb[0] * k, rgb[1] * k, rgb[2] * k)
 
 
-def hsv(h, s, v):
-    r, g, b = colorsys.hsv_to_rgb(h % 1.0, s, v)
-    return (r * 255, g * 255, b * 255)
-
-
 def add_light(buf, i, r, g, b):
     """Add light to one pixel of a packed buffer, saturating at white."""
     c = buf[i]
@@ -77,7 +70,6 @@ BAYER = tuple((v + 0.5) / 16 for v in (0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 1
 BAND_COUNT = 6
 # The light level at the middle of each band, from darkest to brightest.
 PLANET_BANDS = (-0.16, -0.03, 0.09, 0.27, 0.52, 0.80)
-BALL_BANDS = (-0.2, 0.05, 0.3, 0.55, 0.78, 0.94)
 # Bands are flat color; only the middle 1/BAND_EDGE of each step between them is dithered.
 BAND_EDGE = 2.5
 
@@ -137,10 +129,6 @@ SUN = normalize(
 EARTH_AXIS = normalize(
     blend(ORBIT_NORMAL, math.cos(math.radians(23.4)), in_orbit_plane(math.radians(65)), math.sin(math.radians(23.4)))
 )
-# Sunlight in the bounce scene: low, from the left, a little toward the viewer.
-GROUND_SUN = normalize((-0.62, 0.34, 0.70))
-# A surface facing halfway between that Sun and the viewer mirrors the Sun straight at the viewer.
-GROUND_MIRROR = normalize((GROUND_SUN[0], GROUND_SUN[1], GROUND_SUN[2] + 1))
 
 DAY_SECONDS = 40.0      # one turn of the Earth
 MOON_SECONDS = 28.0     # one lap of the Moon
@@ -649,7 +637,7 @@ def space_backdrop(width, height, seed, nebula):
 class Starfield:
     """Twinkling stars over a fixed backdrop, plus a few that flare into four-point sparkles."""
 
-    def __init__(self, width, height, rng, backdrop, allowed=None):
+    def __init__(self, width, height, rng, backdrop):
         self.width, self.height = width, height
         self.stars = []   # (buffer index, twinkle speed, phase, colors from dim to bright)
         self.flares = []  # (x, y, rgb, seconds between flares, phase)
@@ -657,8 +645,6 @@ class Starfield:
             x, y = rng.randrange(width), rng.randrange(height)
             rgb, magnitude = rng.choice(STAR_RGB), 0.25 + 0.75 * rng.random() ** 2.4
             speed, phase = rng.uniform(1.2, 5.5), rng.uniform(0, TAU)
-            if allowed and not allowed(x, y):
-                continue
             under = unpack(backdrop[y * width + x])
             levels = [
                 pack(tuple(under[c] + rgb[c] * magnitude * (0.35 + 0.13 * k) for c in range(3))) for k in range(6)
@@ -666,9 +652,7 @@ class Starfield:
             self.stars.append((y * width + x, speed, phase, levels))
         for _ in range(max(3, width * height // 1800)):
             x, y = rng.randrange(2, width - 2), rng.randrange(2, height - 2)
-            flare = (x, y, rng.choice(STAR_RGB[2:]), rng.uniform(3.0, 7.0), rng.random())
-            if not allowed or allowed(x, y + 2):
-                self.flares.append(flare)
+            self.flares.append((x, y, rng.choice(STAR_RGB[2:]), rng.uniform(3.0, 7.0), rng.random()))
 
     def draw(self, buf, t):
         sin = math.sin
@@ -690,8 +674,8 @@ class Starfield:
 class Meteors:
     """Occasional shooting stars: a bright head dragging a fading tail."""
 
-    def __init__(self, width, height, rng, skyline=None):
-        self.width, self.height, self.rng, self.skyline = width, height, rng, skyline
+    def __init__(self, width, height, rng):
+        self.width, self.height, self.rng = width, height, rng
         self.items = []  # [x, y, vx, vy, age, life]
         self.wait = rng.uniform(2.0, 5.0)
 
@@ -700,9 +684,8 @@ class Meteors:
         self.wait -= dt
         if self.wait <= 0:
             self.wait = rng.uniform(4.0, 9.0)
-            sky = min(self.skyline) if self.skyline else self.height
             speed, slope = rng.uniform(0.9, 1.5) * self.height, rng.uniform(0.25, 0.6)
-            x, y = rng.uniform(0.1, 0.9) * self.width, rng.uniform(0.0, 0.5) * sky
+            x, y = rng.uniform(0.1, 0.9) * self.width, rng.uniform(0.0, 0.5) * self.height
             vx, vy = rng.choice((-1, 1)) * speed * math.cos(slope), speed * math.sin(slope)
             self.items.append([x, y, vx, vy, 0.0, rng.uniform(0.45, 0.8)])
         for meteor in self.items:
@@ -712,21 +695,21 @@ class Meteors:
         self.items = [meteor for meteor in self.items if meteor[4] < meteor[5]]
 
     def draw(self, buf):
-        width, height, skyline = self.width, self.height, self.skyline
+        width, height = self.width, self.height
         for x, y, vx, vy, age, life in self.items:
             speed = math.hypot(vx, vy)
             length = max(4, int(speed * 0.11))
             fade = math.sin(math.pi * age / life)
             for k in range(length):
                 px, py = int(x - vx / speed * k), int(y - vy / speed * k)
-                if 0 <= px < width and 0 <= py < (skyline[px] if skyline else height):
+                if 0 <= px < width and 0 <= py < height:
                     along = k / length
                     glow = fade * (1 - along) ** 2
                     add_light(buf, py * width + px, (255 - 115 * along) * glow, (255 - 65 * along) * glow, 255 * glow)
 
 
 class Spark:
-    __slots__ = ("x", "y", "vx", "vy", "age", "life", "rgb", "front", "gravity", "big", "phase")
+    __slots__ = ("x", "y", "vx", "vy", "age", "life", "rgb", "front", "big", "phase")
 
 
 class Sparks:
@@ -735,22 +718,21 @@ class Sparks:
     def __init__(self):
         self.items = []
 
-    def emit(self, x, y, vx, vy, life, rgb, front=True, gravity=0.0, big=False):
+    def emit(self, x, y, vx, vy, life, rgb, front=True, big=False):
         spark = Spark()
         spark.x, spark.y, spark.vx, spark.vy = x, y, vx, vy
         spark.age, spark.life, spark.rgb = 0.0, life, rgb
-        spark.front, spark.gravity, spark.big = front, gravity, big
+        spark.front, spark.big = front, big
         spark.phase = (x * 12.9898 + y * 78.233) % TAU
         self.items.append(spark)
 
-    def update(self, dt, floor=None):
+    def update(self, dt):
         alive = []
         for spark in self.items:
             spark.age += dt
-            spark.vy += spark.gravity * dt
             spark.x += spark.vx * dt
             spark.y += spark.vy * dt
-            if spark.age < spark.life and (floor is None or spark.y < floor):
+            if spark.age < spark.life:
                 alive.append(spark)
         self.items = alive
 
@@ -778,9 +760,6 @@ class Sparks:
 class OrbitScene:
     """The Moon circling a turning Earth."""
 
-    name = "orbit"
-    keys = ""
-
     def __init__(self, seed, nebula=True):
         self.seed = seed
         self.nebula = nebula
@@ -804,9 +783,6 @@ class OrbitScene:
         self.earth.place(width, height, *self.center)
         self.moon = Moon(moon_radius, SUN)
         self.sparks.items.clear()
-
-    def key(self, char):
-        return None
 
     def _moon(self):
         """The Moon's orbit angle and its position relative to the Earth, in pixels."""
@@ -858,303 +834,6 @@ class OrbitScene:
         if not behind:
             in_earth_shadow = self.moon.draw(buf, width, height, *moon_at, turn, position, self.earth.radius)
         self.event = "lunar eclipse" if in_earth_shadow else "solar eclipse" if shadow else ""
-        return buf
-
-
-# ------------------------------------------------------------------------------ bounce scene
-
-FALL_SECONDS = 1.15     # time to fall from the top of a bounce; long, because lunar gravity is weak
-SQUASH_SECONDS = 0.22
-MAX_BALLS = 7
-HUE_STEPS = 96
-# Ball shading from deep shadow to highlight: the hue to lean toward, how far, saturation and
-# value. Shadows lean toward violet and highlights toward warm yellow.
-BALL_RAMP = (
-    (0.70, 0.34, 0.90, 0.24), (0.70, 0.22, 0.92, 0.42), (0.70, 0.10, 0.90, 0.64),
-    (0.0, 0.0, 0.86, 0.88), (0.14, 0.10, 0.62, 1.0), (0.14, 0.18, 0.34, 1.0),
-)
-GROUND_RGB = ((98, 98, 108), (140, 138, 140), (176, 173, 166), (208, 204, 192))
-GROUND = tuple(pack(rgb) for rgb in GROUND_RGB)
-GROUND_IN_SHADOW = tuple(pack(mix(rgb, (10, 12, 28), 0.72)) for rgb in GROUND_RGB)
-DUST_RGB = (236, 234, 226)
-WHITE = pack((255, 255, 255))
-
-
-@functools.lru_cache(maxsize=None)
-def ball_ramp(step):
-    hue = step / HUE_STEPS
-    # ((target - hue + 0.5) % 1) - 0.5 is the short way around the color wheel to the target.
-    return tuple(
-        pack(hsv(hue + (((target - hue + 0.5) % 1) - 0.5) * lean, s, v)) for target, lean, s, v in BALL_RAMP
-    )
-
-
-class Ball:
-    __slots__ = ("x", "y", "vx", "vy", "hue", "launch", "squash", "trail")
-
-
-class BounceScene:
-    """Glossy balls bouncing on the Moon."""
-
-    name = "bounce"
-    keys = "  b ball  k kick"
-
-    def __init__(self, seed, nebula=True):
-        self.seed = seed
-        self.nebula = nebula
-        self.rng = random.Random(seed + 2)
-        self.time = 0.0
-        self.size = None
-        self.sparks = Sparks()
-        self.balls = []
-        self.event = ""
-
-    def layout(self, width, height):
-        self.size = (width, height)
-        rng = random.Random(self.seed)
-        noise = ValueNoise(self.seed + 5)
-        self.horizon = int(height * 0.64)
-        self.floor = self.horizon + int((height - self.horizon) * 0.6)
-        self.radius = max(3, min(12, round(height * 0.1)))
-        ceiling = self.radius + max(2, int(height * 0.05))
-        rise = max(4, self.floor - self.radius - ceiling)
-        self.gravity = 2 * rise / FALL_SECONDS ** 2
-        self.launch = math.sqrt(2 * self.gravity * rise)
-
-        swell = max(1.0, height * 0.03)
-        self.skyline = [
-            self.horizon + round((noise.fbm(x / (width * 0.2), 3.7, 3) - 0.5) * 2 * swell) for x in range(width)
-        ]
-        sky = space_backdrop(width, height, self.seed + 3, self.nebula)
-        levels = self._ground(width, height, rng, noise)
-        self.backdrop = [pixel if level is None else GROUND[level] for pixel, level in zip(sky, levels)]
-        self.shaded = [pixel if level is None else GROUND_IN_SHADOW[level] for pixel, level in zip(sky, levels)]
-        skyline = self.skyline
-        self.stars = Starfield(width, height, rng, self.backdrop, allowed=lambda x, y: y < skyline[x] - 1)
-        self.meteors = Meteors(width, height, random.Random(self.seed + 1), skyline)
-        radius = max(4, min(16, round(height * 0.14)))
-        self.earth = Globe(radius, EARTH_AXIS, GROUND_SUN)
-        self.earth.place(width, height, int(width * 0.74), max(radius + 2, int(height * 0.24)))
-        count = len(self.balls) or 3
-        self.balls = []
-        for _ in range(count):
-            self._spawn()
-        self.sparks.items.clear()
-
-    def _ground(self, width, height, rng, noise):
-        """Brightness (0 dark to 3 bright) of every ground pixel, None where there is sky."""
-        horizon, skyline = self.horizon, self.skyline
-        levels = [None] * (width * height)
-        for y in range(min(skyline), height):
-            # Rows near the horizon are far away: the same patch of ground covers fewer pixels.
-            nearness = max(0.75, y - horizon + 1.5)
-            for x in range(width):
-                if y < skyline[x]:
-                    continue
-                grain = noise.fbm((x - width / 2) / nearness * 3.5 + 100, 105 / nearness, 3)
-                tone = (grain - 0.5) * 3.2 * min(1.0, nearness / 6) + 1.7
-                edge = min(1.0, max(0.0, (tone % 1 - 0.5) * BAND_EDGE + 0.5))
-                level = int(tone) + int(edge + BAYER[(y & 3) * 4 + (x & 3)])
-                levels[y * width + x] = 3 if y == skyline[x] else max(0, min(3, level))
-        span = height - horizon
-        for _ in range(max(4, width // 12)):
-            cx, cy = rng.randrange(width), rng.randrange(horizon + 2, height)
-            depth = (cy - horizon) / span
-            rx = (2.0 + 9.0 * depth) * rng.uniform(0.7, 1.3) * height / 80
-            ry = max(1.0, rx * (0.22 + 0.2 * depth))
-            for y in range(int(cy - ry * 1.3) - 1, int(cy + ry * 1.3) + 2):
-                for x in range(int(cx - rx * 1.3) - 1, int(cx + rx * 1.3) + 2):
-                    if not (0 <= x < width and 0 <= y < height) or levels[y * width + x] is None:
-                        continue
-                    u, v = (x + 0.5 - cx) / rx, (y + 0.5 - cy) / ry
-                    inside = u * u + v * v
-                    side = u + (BAYER[(y & 3) * 4 + (x & 3)] - 0.5) * 0.35
-                    # Sunlight from the left leaves the near wall of a crater dark and lights the
-                    # far wall; outside, the raised rim catches the light on its sunward slope.
-                    if inside <= 1:
-                        levels[y * width + x] = 0 if side < -0.15 else 1 if side < 0.5 else 2
-                    elif inside <= 1.55 and side < -0.25:
-                        levels[y * width + x] = 3
-                    elif inside <= 1.55 and side > 0.45:
-                        levels[y * width + x] = 1
-        for _ in range(width // 9):
-            x, y = rng.randrange(width - 1), rng.randrange(horizon + 2, height)
-            if levels[y * width + x] is not None and levels[y * width + x + 1] is not None:
-                levels[y * width + x] = 3
-                levels[y * width + x + 1] = 0
-        return levels
-
-    def _spawn(self):
-        rng = self.rng
-        width, _ = self.size
-        ball = Ball()
-        ball.x = rng.uniform(self.radius + 1, width - self.radius - 1)
-        ball.y = rng.uniform(self.radius + 2, self.floor - self.radius)
-        ball.vx = rng.choice((-1, 1)) * rng.uniform(0.09, 0.2) * width
-        ball.vy = 0.0
-        # Golden-ratio steps around the color wheel keep neighboring balls far apart in hue.
-        ball.hue = (0.02 + len(self.balls) * 0.381966) % 1
-        ball.launch = self.launch * math.sqrt(rng.uniform(0.6, 1.0))
-        ball.squash = 0.0
-        ball.trail = 0.0
-        self.balls.append(ball)
-
-    def key(self, char):
-        rng = self.rng
-        if char == "b":
-            if len(self.balls) >= MAX_BALLS:
-                return f"{MAX_BALLS} balls is the limit"
-            self._spawn()
-            return f"{len(self.balls)} balls"
-        if char == "k":
-            for ball in self.balls:
-                ball.vy = -self.launch * rng.uniform(0.9, 1.1)
-                ball.vx += rng.uniform(-0.12, 0.12) * self.size[0]
-                if ball.y > self.floor - self.radius * 2:
-                    self._dust(ball)
-            return "kick"
-        return None
-
-    def _dust(self, ball):
-        """Moon dust thrown up where a ball lands; with no air it flies in clean arcs."""
-        rng = self.rng
-        for _ in range(16):
-            angle, speed = rng.uniform(-1.25, 1.25), self.launch * rng.uniform(0.15, 0.5)
-            rgb = DUST_RGB if rng.random() < 0.55 else hsv(ball.hue, 0.55, 1.0)
-            self.sparks.emit(
-                ball.x + rng.uniform(-0.8, 0.8) * self.radius, self.floor - 1,
-                math.sin(angle) * speed + ball.vx * 0.3, -math.cos(angle) * speed,
-                rng.uniform(0.7, 1.5), rgb, gravity=self.gravity * 0.8, big=rng.random() < 0.2,
-            )
-
-    def _clink(self, x, y):
-        rng = self.rng
-        for k in range(8):
-            angle, speed = rng.uniform(0, TAU), rng.uniform(12, 30)
-            self.sparks.emit(
-                x, y, math.cos(angle) * speed, math.sin(angle) * speed,
-                rng.uniform(0.4, 0.8), (255, 250, 214), gravity=self.gravity * 0.3, big=k < 3,
-            )
-
-    def _step(self, dt):
-        width, _ = self.size
-        r = self.radius
-        for ball in self.balls:
-            ball.vy += self.gravity * dt
-            ball.x += ball.vx * dt
-            ball.y += ball.vy * dt
-            if ball.x < r:
-                ball.x, ball.vx = r, abs(ball.vx)
-            elif ball.x > width - r:
-                ball.x, ball.vx = width - r, -abs(ball.vx)
-            if ball.y < r:
-                ball.y, ball.vy = r, abs(ball.vy)
-            if ball.y > self.floor - r and ball.vy > 0:
-                # Every landing relaunches the ball at its own speed, so the bouncing never dies down.
-                ball.y, ball.vy = self.floor - r, -ball.launch
-                ball.squash = SQUASH_SECONDS
-                self._dust(ball)
-            ball.squash = max(0.0, ball.squash - dt)
-        for i, a in enumerate(self.balls):
-            for b in self.balls[i + 1:]:
-                dx, dy = b.x - a.x, b.y - a.y
-                distance = math.hypot(dx, dy)
-                if not 0 < distance < 2 * r:
-                    continue
-                nx, ny = dx / distance, dy / distance
-                closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny
-                if closing > 0:
-                    # Equal masses trade the part of their velocity that lies along the line of centers.
-                    a.vx, a.vy = a.vx - closing * nx, a.vy - closing * ny
-                    b.vx, b.vy = b.vx + closing * nx, b.vy + closing * ny
-                    self._clink((a.x + b.x) / 2, (a.y + b.y) / 2)
-                overlap = (2 * r - distance) / 2
-                a.x, a.y = a.x - nx * overlap, a.y - ny * overlap
-                b.x, b.y = b.x + nx * overlap, b.y + ny * overlap
-        slowest, fastest = 0.04 * width, 0.3 * width
-        for ball in self.balls:
-            speed = min(fastest, max(slowest, abs(ball.vx)))
-            ball.vx = speed if ball.vx >= 0 else -speed
-            ball.vy = max(-1.2 * self.launch, min(1.2 * self.launch, ball.vy))
-
-    def update(self, dt):
-        self.time += dt
-        steps = max(1, math.ceil(dt / 0.012))
-        for _ in range(steps):
-            self._step(dt / steps)
-        rng = self.rng
-        r = self.radius
-        for ball in self.balls:
-            ball.hue = (ball.hue + dt * 0.018) % 1
-            ball.trail += dt * 22
-            while ball.trail >= 1:
-                ball.trail -= 1
-                self.sparks.emit(
-                    ball.x + rng.uniform(-0.6, 0.6) * r, ball.y + rng.uniform(-0.6, 0.6) * r,
-                    rng.uniform(-2, 2), rng.uniform(-2, 2), rng.uniform(0.6, 1.3),
-                    hsv(ball.hue + rng.uniform(-0.05, 0.05), 0.5, 1.0), front=False, big=rng.random() < 0.22,
-                )
-        self.sparks.update(dt, floor=self.floor + 2)
-        self.meteors.update(dt)
-
-    def _draw_shadow(self, buf, ball):
-        width, height = self.size
-        r = self.radius
-        lift = max(0.0, self.floor - (ball.y + r))
-        # With the Sun low on the left, a rising ball's shadow slides away to the right.
-        cx, cy = ball.x + lift * 0.5 + r * 0.25, self.floor + 0.5 - lift * 0.08
-        rx, ry = r * 1.05, max(1.0, r * 0.3)
-        shaded = self.shaded
-        for y in range(max(0, int(cy - ry)), min(height, int(cy + ry) + 1)):
-            v = (y + 0.5 - cy) / ry
-            for x in range(max(0, int(cx - rx)), min(width, int(cx + rx) + 1)):
-                u = (x + 0.5 - cx) / rx
-                if u * u + v * v <= 1 - BAYER[(y & 3) * 4 + (x & 3)] * 0.35:
-                    buf[y * width + x] = shaded[y * width + x]
-
-    def _draw_ball(self, buf, ball):
-        width, height = self.size
-        r = self.radius
-        lx, ly, lz = GROUND_SUN
-        hx, hy, hz = GROUND_MIRROR
-        # A little taller at speed, squashed flat for a moment on landing.
-        stretch = 1 + 0.05 * min(1.0, abs(ball.vy) / self.launch)
-        tall = stretch * (1 - 0.3 * (ball.squash / SQUASH_SECONDS) ** 2)
-        rx, ry = r / tall, r * tall
-        cx, cy = ball.x, ball.y + r - ry  # the squash keeps the ball's underside on the ground
-        ix, iy = round(cx), round(cy)
-        ramp = ball_ramp(int(ball.hue * HUE_STEPS) % HUE_STEPS)
-        for y in range(max(0, int(cy - ry)), min(height, int(cy + ry) + 1)):
-            v = (y + 0.5 - cy) / ry
-            for x in range(max(0, int(cx - rx)), min(width, int(cx + rx) + 1)):
-                u = (x + 0.5 - cx) / rx
-                inside = u * u + v * v
-                if inside > 1:
-                    continue
-                nz = math.sqrt(1 - inside)
-                if u * hx - v * hy + nz * hz > 0.965:
-                    buf[y * width + x] = WHITE
-                    continue
-                dither = BAYER[((y - iy) & 3) * 4 + ((x - ix) & 3)]
-                band = band_of(u * lx - v * ly + nz * lz, dither, BALL_BANDS)
-                if v > 0.5 and band < 2:
-                    band += 1  # sunlight bouncing back up off the pale ground
-                buf[y * width + x] = ramp[band]
-
-    def render(self):
-        width, height = self.size
-        t = self.time
-        buf = self.backdrop[:]
-        self.stars.draw(buf, t)
-        self.meteors.draw(buf)
-        self.earth.render(TAU * t / DAY_SECONDS, int(t * 5))
-        self.earth.draw(buf)
-        for ball in self.balls:
-            self._draw_shadow(buf, ball)
-        self.sparks.draw(buf, width, height, t, front=False)
-        for ball in self.balls:
-            self._draw_ball(buf, ball)
-        self.sparks.draw(buf, width, height, t, front=True)
         return buf
 
 
@@ -1304,10 +983,9 @@ MIN_COLUMNS, MIN_LINES = 24, 9
 
 
 class App:
-    def __init__(self, terminal, screen, scenes, fps):
-        self.terminal, self.screen, self.scenes = terminal, screen, scenes
+    def __init__(self, terminal, screen, scene, fps):
+        self.terminal, self.screen, self.scene = terminal, screen, scene
         self.interval = 1 / fps
-        self.active = 0
         self.running = True
         self.paused = False
         self.resized = True
@@ -1369,21 +1047,22 @@ class App:
         if screen.columns < MIN_COLUMNS or screen.lines < MIN_LINES:
             screen.present([0] * (screen.width * screen.height), ("window too small", NOTE_RGB))
             return
-        scene = self.scenes[self.active]
+        scene = self.scene
         if scene.size != (screen.width, screen.height):
             scene.layout(screen.width, screen.height)
         if not self.paused:
             scene.update(dt * SPEEDS[self.speed])
-        screen.present(scene.render(), self._status(scene, now))
+        screen.present(scene.render(), self._status(now))
 
-    def _status(self, scene, now):
+    def _status(self, now):
         if now < self.hints_until:
-            return (f" gravitty   1 orbit  2 bounce{scene.keys}  space swap  p pause  +/- speed  q quit", HINT_RGB)
+            return (" gravitty   p pause  +/- speed  q quit", HINT_RGB)
         if self.paused:
             return (" paused", NOTE_RGB)
         if now < self.note_until:
             return (f" {self.note}", NOTE_RGB)
-        return (f" {scene.event}" if scene.event else "", NOTE_RGB)
+        event = self.scene.event
+        return (f" {event}" if event else "", NOTE_RGB)
 
     def _say(self, note, now):
         self.note, self.note_until, self.hints_until = note, now + 2.0, 0.0
@@ -1394,10 +1073,6 @@ class App:
         for char in chars:
             if char in "qQ\x1b":
                 self.running = False
-            elif char in "12":
-                self._show(int(char) - 1, now)
-            elif char in " \t":
-                self._show((self.active + 1) % len(self.scenes), now)
             elif char in "pP":
                 self.paused = not self.paused
                 self.hints_until = 0.0  # make room for the "paused" note
@@ -1407,26 +1082,17 @@ class App:
                 self.speed = min(len(SPEEDS) - 1, max(0, self.speed + (1 if char in "+=" else -1)))
                 self._say(f"speed {SPEEDS[self.speed]:g}x", now)
             else:
-                note = self.scenes[self.active].key(char.lower())
-                if note:
-                    self._say(note, now)
-                else:
-                    self.hints_until = now + 6
-
-    def _show(self, index, now):
-        self.active = index
-        self.hints_until = now + 5
+                self.hints_until = now + 6  # any other key brings the key hints back
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Pixel-art Earth, Moon and bouncing balls for a color terminal.")
-    parser.add_argument("--scene", choices=("orbit", "bounce"), default="orbit", help="scene to open with")
+    parser = argparse.ArgumentParser(description="A pixel-art Earth and Moon for a color terminal.")
     parser.add_argument("--fps", type=int, default=30, help="frames per second, 5 to 60 (default 30)")
     parser.add_argument(
         "--colors", choices=("auto", "true", "256"), default="auto",
         help="24-bit color, or the 256-color palette for terminals without it (default: read COLORTERM)",
     )
-    parser.add_argument("--seed", type=int, default=7, help="seed for the stars, the ground and the balls")
+    parser.add_argument("--seed", type=int, default=7, help="seed for the stars, the nebula and the shooting stars")
     args = parser.parse_args()
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         sys.exit("gravitty draws on a terminal; run it directly, not through a pipe.")
@@ -1434,15 +1100,13 @@ def main():
         args.colors == "auto" and os.environ.get("COLORTERM", "").lower() in ("truecolor", "24bit")
     )
     out_fd = sys.stdout.fileno()
-    # The nebula is all dark tints, which the 256-color palette can only show as gray blotches.
-    scenes = [OrbitScene(args.seed, nebula=truecolor), BounceScene(args.seed, nebula=truecolor)]
     app = App(
         Terminal(sys.stdin.fileno(), out_fd),
         Screen(functools.partial(send, out_fd), truecolor),
-        scenes,
+        # The nebula is all dark tints, which the 256-color palette can only show as gray blotches.
+        OrbitScene(args.seed, nebula=truecolor),
         min(60, max(5, args.fps)),
     )
-    app.active = [scene.name for scene in scenes].index(args.scene)
     app.run()
 
 
