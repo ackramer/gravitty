@@ -1,10 +1,10 @@
-# gravitty
+<h1 align="center"><img src="docs/title.gif" alt="gravitty" width="800"></h1>
 
 A pixel-art animation for a color terminal, in one Python script with no dependencies. The Moon circles a turning Earth, with clouds, city lights on the night side, and an eclipse of each kind on every lap. The name is gravity plus tty.
 
-![The Earth showing Africa and Arabia, city lights in India on the night side, and the Moon to the left](docs/orbit.png)
+![One lap of the Moon around the Earth: its shadow crosses the Earth, it passes in front of the Earth, turns copper red in the Earth's shadow, and passes behind](docs/orbit.gif)
 
-The pictures in this file are frames drawn by the script's own scene code at 160×78 pixels, the canvas of a 160-column, 40-line terminal, enlarged six times. `tools/make_docs.py` redraws them.
+The pictures in this file are drawn by the script's own code at 160×78 pixels, the canvas of a 160-column, 40-line terminal, enlarged five times. The animation is one lap of the Moon, 28 seconds at 10 frames a second, with the line the script keeps for status text shown under the canvas. A GIF holds 256 colors, so the animation's several thousand are fitted to a palette in which the commonest keep their exact value. `tools/make_docs.py` redraws all of them.
 
 ## Running it
 
@@ -216,7 +216,7 @@ Each map cell is one byte. The three maps are compressed with zlib and written a
 |---|---|
 | `gravitty.py` | The whole program. |
 | `tools/build_maps.py` | Rebuilds the embedded maps from the NASA files. |
-| `tools/make_docs.py` | Redraws the pictures in `docs/` from the program. |
+| `tools/make_docs.py` | Redraws the pictures in `docs/` from the program: the title art, the animation, the two eclipse frames, the orbit diagram and the footer. |
 | `docs/` | The pictures in this file. |
 | `LICENSE` | The MIT License. |
 
@@ -232,3 +232,5 @@ Each map cell is one byte. The three maps are compressed with zlib and written a
 ## License
 
 The code is under the [MIT License](LICENSE). The maps embedded in `gravitty.py` are reduced from NASA images, which are not under copyright in the United States. The credits NASA asks for are in the table under Sources.
+
+<p align="center"><img src="docs/footer.png" alt="Created with Fable 5.2 Max" width="800"></p>
