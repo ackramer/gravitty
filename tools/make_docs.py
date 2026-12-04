@@ -271,8 +271,8 @@ TITLE_FPS, LOOP_FRAMES = 10, 20
 # ramp. None is off.
 BLINK = ((4, 11), (2, 1), (None, 7), (2, 1))
 # The Moon's wake: sparks leave it at this rate and stream away to the left along a shallow arc.
-WAKE_RATE = 60        # sparks a second: more than twice the scene's, so that the wake reads at a glance
-WAKE_DRIFT = 19.0     # pixels a second
+WAKE_RATE = 26        # sparks a second, as in the scene
+WAKE_DRIFT = 10.0     # pixels a second: about the Moon's average speed across the canvas in the scene
 WAKE_FLICKERS = 5     # whole flickers of a spark in one loop, so that the loop closes
 TOP = 2 * BOWL + STROKE     # height of the center line where a short stem ends
 FAR = STROKE + 2 * BOWL     # x of the stem on the right of a round letter
