@@ -1,0 +1,15 @@
+# The README's animation: one orbit of the Moon at the scene's own pace, with the status line that
+# names each eclipse. `python3 tools/make_docs.py` redraws it with the other pictures in docs/.
+
+output = "docs/orbit.gif"
+width = 160          # the canvas of a 160-column, 40-line terminal
+height = 78
+scale = 5            # 800 screen pixels wide: a README column shows that without rescaling
+fps = 10
+speed = 1.0
+orbits = 1
+status_line = true
+
+# The scene's constants as gravitty.py sets them: the Earth turns 0.7 times an orbit, so the
+# animation jumps where it starts again.
+[scene]

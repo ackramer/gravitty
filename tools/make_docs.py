@@ -1,20 +1,27 @@
-"""Redraw the pictures in docs/ from the program itself.
+"""Redraw the pictures in docs/ from the program itself, or render an animation of the orbit.
 
 Usage:
     python3 tools/make_docs.py
+    python3 tools/make_docs.py tools/animations/<name>.toml ...
 
-Writes the title art with its blinking cursor and one lap of the Moon as animated GIFs, two frames
-of the scene and the footer as PNG files, and the top-view diagram of the orbit as an SVG. The
-frames come from the scene code and the diagram's angles from the orbit's constants, so run this
-again after changing how the scene looks, the Sun's direction, the Earth's axis or the Moon's
-starting point. Run twice on the same code, it writes the same bytes.
+With no argument it writes the title art with its blinking cursor and the README's animation of
+the orbit as animated GIFs, two frames of the scene and the footer as PNG files, and the top-view
+diagram of the orbit as an SVG. The frames come from the scene code and the diagram's angles from
+the orbit's constants, so run this again after changing how the scene looks, the Sun's direction,
+the Earth's axis or the Moon's starting point. Run twice on the same code, it writes the same bytes.
+
+Each animation of the orbit has its settings in a file of its own in tools/animations/: the
+canvas, the enlargement, the pace and the scene constants it uses in place of the script's. Given
+such files, it renders only those animations.
 """
 
 import collections
+import contextlib
 import math
 import random
 import struct
 import sys
+import tomllib
 import zlib
 from pathlib import Path
 
@@ -23,6 +30,7 @@ sys.path.insert(0, str(ROOT))
 import gravitty as mb  # noqa: E402
 
 DOCS = ROOT / "docs"
+ANIMATIONS = ROOT / "tools" / "animations"
 SEED = 7
 # The canvas of a 160-column, 40-line terminal. Every picture is enlarged SCALE times, which makes
 # it 800 screen pixels wide: a README column shows that without rescaling, so the pixels stay crisp.
@@ -508,13 +516,21 @@ def footer():
 
 # -------------------------------------------------------------------------------- animation
 #
-# One lap of the Moon as an animated GIF. Under the canvas runs the line the script keeps for
-# status text, which names the eclipse that is under way.
+# The Moon's orbit as an animated GIF, set by a settings file in tools/animations/. Under the
+# canvas may run the line the script keeps for status text, which names the eclipse under way.
 
-LAP_FPS = 10        # frames a second; a GIF counts frame time in hundredths of a second
+SETTINGS = {
+    "output": str,        # the GIF's path from the repository's root
+    "width": int,         # the canvas, in the scene's pixels
+    "height": int,
+    "scale": int,         # screen pixels per pixel of the canvas, across and down
+    "fps": int,           # frames a second; a GIF counts frame time in hundredths of a second
+    "speed": float,       # seconds of the scene per second shown
+    "orbits": int,        # orbits of the Moon in one loop
+    "status_line": bool,  # the line the script keeps for status text, under the canvas
+}
 STATUS_H = 20       # screen pixels under the canvas for the status line
 LETTER_SCALE = 2    # screen pixels per pixel of its letters
-GIF_W, GIF_H = WIDTH * SCALE, HEIGHT * SCALE + STATUS_H
 EXACT = 160         # how many of the commonest colors keep their exact value in the palette
 CLEAR = 255         # the palette index that leaves a pixel as the frame before painted it
 
@@ -535,19 +551,63 @@ def text_cells(text):
     return cells, x - 1
 
 
-def lap():
-    """One lap of the Moon: the pixels and the status text of every frame, LAP_FPS a second.
+def read_settings(path):
+    """An animation's settings from its file, checked: every one present and of its type."""
+    with open(path, "rb") as f:
+        settings = tomllib.load(f)
+    scene = settings.pop("scene", {})
+    problems = [f"{key} is missing" for key in SETTINGS if key not in settings]
+    problems += [f"{key} is not a setting" for key in settings if key not in SETTINGS]
+    for key, value in settings.items():
+        kind = SETTINGS.get(key)
+        if kind and not (type(value) is kind or kind is float and type(value) is int):
+            problems.append(f"{key} should be a {kind.__name__}")
+    for name, value in scene.items():
+        if type(getattr(mb, name, None)) is not float or type(value) not in (int, float):
+            problems.append(f"scene.{name}: gravitty.py has no number of that name")
+    if problems:
+        sys.exit(f"{path}: " + "; ".join(problems))
+    settings["scene"] = scene
+    return settings
 
-    A first lap is run and thrown away, so the Moon already trails its wake of stardust.
+
+@contextlib.contextmanager
+def scene_constants(values):
+    """Run the scene with these values for constants of gravitty.py, then put its own back."""
+    own = {name: getattr(mb, name) for name in values}
+    try:
+        for name, value in values.items():
+            setattr(mb, name, float(value))
+        yield
+    finally:
+        for name, value in own.items():
+            setattr(mb, name, value)
+
+
+def frame_count(settings):
+    """How many frames one loop takes. The settings must make it a whole number."""
+    frames = settings["orbits"] * mb.MOON_SECONDS * settings["fps"] / settings["speed"]
+    if abs(frames - round(frames)) > 1e-6 or 100 % settings["fps"]:
+        sys.exit(f"{settings['output']}: a loop must be whole frames, each a whole number of hundredths of a second")
+    return round(frames)
+
+
+def orbit_shots(settings):
+    """The pixels and the status text of every frame of a loop.
+
+    A first orbit is run and thrown away, so the Moon already trails its wake of stardust.
     """
+    speed, fps = settings["speed"], settings["fps"]
+    steps = max(1, round(speed / (fps * STEP)))  # the scene moves on in steps of about STEP
+    step = speed / (fps * steps)
     scene = mb.OrbitScene(SEED)
-    scene.layout(WIDTH, HEIGHT)
-    for _ in range(round(mb.MOON_SECONDS / STEP)):
-        scene.update(STEP)
+    scene.layout(settings["width"], settings["height"])
+    for _ in range(round(mb.MOON_SECONDS / step)):
+        scene.update(step)
     shots = []
-    for _ in range(round(mb.MOON_SECONDS * LAP_FPS)):
-        for _ in range(round(1 / (LAP_FPS * STEP))):
-            scene.update(STEP)
+    for _ in range(frame_count(settings)):
+        for _ in range(steps):
+            scene.update(step)
         shots.append((scene.render(), scene.event))
     return shots
 
@@ -605,59 +665,64 @@ def build_palette(pictures, also=()):
     return palette + [(0, 0, 0)] * (256 - len(palette)), index_of
 
 
-def status_strip(text, ink, paper):
-    """The status line as palette indexes, GIF_W x STATUS_H screen pixels."""
-    rows = [bytearray([paper]) * GIF_W for _ in range(STATUS_H)]
+def status_strip(text, ink, paper, width, scale):
+    """The status line as palette indexes, under a canvas `width` pixels wide grown `scale` times."""
+    rows = [bytearray([paper]) * (width * scale) for _ in range(STATUS_H)]
     top = (STATUS_H - 9 * LETTER_SCALE) // 2
     for column, row in text_cells(text)[0]:
-        start = SCALE + column * LETTER_SCALE  # the script indents its status text by one cell
+        start = scale + column * LETTER_SCALE  # the script indents its status text by one cell
         for y in range(top + row * LETTER_SCALE, top + (row + 1) * LETTER_SCALE):
             rows[y][start:start + LETTER_SCALE] = bytes([ink]) * LETTER_SCALE
     return b"".join(rows)
 
 
-def lap_pictures():
-    """One lap as palette pictures.
+def orbit_pictures(settings):
+    """One loop as palette pictures.
 
     Returns the palette and, for each frame, the canvas as one palette index per pixel, the status
-    strip that goes under it, and how long the frame shows, in hundredths of a second.
+    strip that goes under it (empty without a status line), and how long the frame shows, in
+    hundredths of a second.
     """
-    shots = lap()
+    shots = orbit_shots(settings)
+    hundredths = 100 // settings["fps"]
+    if not settings["status_line"]:
+        palette, index_of = build_palette([pixels for pixels, _ in shots])
+        return palette, [(bytes(index_of[color] for color in pixels), b"", hundredths) for pixels, _ in shots]
     palette, index_of = build_palette([pixels for pixels, _ in shots], also=(mb.pack(mb.NOTE_RGB),))
     ink, paper = index_of[mb.pack(mb.NOTE_RGB)], index_of[mb.pack(mb.SPACE_RGB)]
     strips = {}
     pictures = []
     for pixels, event in shots:
         if event not in strips:
-            strips[event] = status_strip(event, ink, paper)
-        pictures.append((bytes(index_of[color] for color in pixels), strips[event], round(100 / LAP_FPS)))
+            strips[event] = status_strip(event, ink, paper, settings["width"], settings["scale"])
+        pictures.append((bytes(index_of[color] for color in pixels), strips[event], hundredths))
     return palette, pictures
 
 
-def enlarged(indexes, width):
-    """Rows of palette indexes with every pixel grown to a SCALE x SCALE square."""
+def enlarged(indexes, width, scale):
+    """Rows of palette indexes with every pixel grown to a `scale` x `scale` square."""
     out = bytearray()
     for start in range(0, len(indexes), width):
-        row = bytearray(width * SCALE)
-        for k in range(SCALE):
-            row[k::SCALE] = indexes[start:start + width]
-        out += row * SCALE
+        row = bytearray(width * scale)
+        for k in range(scale):
+            row[k::scale] = indexes[start:start + width]
+        out += row * scale
     return bytes(out)
 
 
 def title_pictures():
-    """The title art as palette pictures, in the form lap_pictures gives: it has no status strip."""
+    """The title art as palette pictures, in the form orbit_pictures gives: it has no status strip."""
     shots = title()
     palette, index_of = build_palette([pixels for pixels, _ in shots])
     return palette, [(bytes(index_of[color] for color in pixels), b"", hundredths) for pixels, hundredths in shots]
 
 
-def as_seen(pictures, width):
+def as_seen(pictures, width, scale):
     """Palette pictures as a viewer of the GIF sees them: one palette index per screen pixel of each frame."""
-    return [enlarged(canvas, width) + strip for canvas, strip, _ in pictures]
+    return [enlarged(canvas, width, scale) + strip for canvas, strip, _ in pictures]
 
 
-def changes(before, now, width):
+def changes(before, now, width, scale):
     """What a frame has to repaint: a box in screen pixels (left, top, width, height) and its pixels.
 
     Inside the box, a pixel that did not change is CLEAR. `width` is the canvas's.
@@ -671,15 +736,15 @@ def changes(before, now, width):
     if strip != old_strip:
         # The text changed: repaint the full width from the first changed row down through the strip.
         top = changed[0] if changed else height
-        body = enlarged(masked[top * width:], width) + strip
-        return 0, top * SCALE, width * SCALE, len(body) // (width * SCALE), body
+        body = enlarged(masked[top * width:], width, scale) + strip
+        return 0, top * scale, width * scale, len(body) // (width * scale), body
     if not changed:
         return 0, 0, 1, 1, same
     top, bottom = changed[0], changed[-1]
     left = min(width - len(rows[y].lstrip(same)) for y in changed)
     right = max(len(rows[y].rstrip(same)) for y in changed)
-    body = enlarged(b"".join(rows[y][left:right] for y in range(top, bottom + 1)), right - left)
-    return left * SCALE, top * SCALE, (right - left) * SCALE, (bottom + 1 - top) * SCALE, body
+    body = enlarged(b"".join(rows[y][left:right] for y in range(top, bottom + 1)), right - left, scale)
+    return left * scale, top * scale, (right - left) * scale, (bottom + 1 - top) * scale, body
 
 
 def lzw_blocks(indexes):
@@ -723,13 +788,13 @@ def lzw_blocks(indexes):
     return b"".join(bytes([len(packed[i:i + 255])]) + packed[i:i + 255] for i in range(0, len(packed), 255)) + b"\x00"
 
 
-def write_gif(path, width, palette, pictures):
-    """Write palette pictures of a canvas `width` pixels wide as a GIF that loops for ever.
+def write_gif(path, width, scale, palette, pictures):
+    """Write palette pictures of a canvas `width` pixels wide, grown `scale` times, as a GIF that loops for ever.
 
     The first frame is whole. Each later one repaints only the box around what changed.
     """
-    first = enlarged(pictures[0][0], width) + pictures[0][1]
-    across = width * SCALE
+    first = enlarged(pictures[0][0], width, scale) + pictures[0][1]
+    across = width * scale
     # 0xF7 announces a table of 256 colors shared by every frame.
     out = bytearray(b"GIF89a" + struct.pack("<HHBBB", across, len(first) // across, 0xF7, 0, 0))
     for rgb in palette:
@@ -740,7 +805,7 @@ def write_gif(path, width, palette, pictures):
         if before is None:
             left, top, wide, high, body = 0, 0, across, len(first) // across, first
         else:
-            left, top, wide, high, body = changes(before, picture, width)
+            left, top, wide, high, body = changes(before, picture, width, scale)
         # Before each frame: keep what is on screen, treat CLEAR as see-through, and how long to show it.
         out += b"\x21\xf9\x04" + struct.pack("<BHB", 0x05, picture[2], CLEAR) + b"\x00"
         out += b"\x2c" + struct.pack("<HHHHB", left, top, wide, high, 0) + b"\x08" + lzw_blocks(body)
@@ -748,17 +813,43 @@ def write_gif(path, width, palette, pictures):
     path.write_bytes(out + b"\x3b")
 
 
+def render_animation(path):
+    """Render the animation a settings file describes, and say what it costs a viewer."""
+    settings = read_settings(path)
+    out = ROOT / settings["output"]
+    with scene_constants(settings["scene"]):
+        palette, pictures = orbit_pictures(settings)
+        turns = settings["orbits"] * mb.MOON_SECONDS / mb.DAY_SECONDS
+        clouds = turns * mb.CLOUD_DRIFT
+    out.parent.mkdir(parents=True, exist_ok=True)
+    write_gif(out, settings["width"], settings["scale"], palette, pictures)
+    width, height = settings["width"] * settings["scale"], settings["height"] * settings["scale"]
+    height += STATUS_H if settings["status_line"] else 0
+    # A viewer such as WezTerm holds every frame decoded, at 4 bytes a pixel.
+    decoded = len(pictures) * width * height * 4
+    def times(n):
+        return f"{n:g} time" + ("" if n == 1 else "s")
+
+    print(
+        f"wrote {settings['output']}: {width}x{height}, {len(pictures)} frames, {out.stat().st_size / 1e6:.1f} MB, "
+        f"{decoded / 1e6:.0f} MB decoded; a loop turns the Earth {times(turns)} and the clouds {times(clouds)}"
+    )
+
+
 def main():
+    if sys.argv[1:]:
+        for name in sys.argv[1:]:
+            render_animation(Path(name))
+        return
     DOCS.mkdir(exist_ok=True)
-    write_gif(DOCS / "title.gif", TITLE_W, *title_pictures())
+    write_gif(DOCS / "title.gif", TITLE_W, SCALE, *title_pictures())
     print("wrote docs/title.gif")
     for name, seconds in FRAMES:
         write_png(DOCS / name, frame(seconds))
         print(f"wrote docs/{name}")
     (DOCS / "orbit-geometry.svg").write_text(diagram(), encoding="utf-8")
     print("wrote docs/orbit-geometry.svg")
-    write_gif(DOCS / "orbit.gif", WIDTH, *lap_pictures())
-    print("wrote docs/orbit.gif")
+    render_animation(ANIMATIONS / "readme.toml")
     write_png(DOCS / "footer.png", footer(), FOOTER_W, FOOTER_H)
     print("wrote docs/footer.png")
 

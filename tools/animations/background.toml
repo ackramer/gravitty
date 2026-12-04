@@ -1,0 +1,18 @@
+# A terminal background, such as WezTerm's: the orbit at a quarter of the scene's pace, without the
+# status line, in a loop that has no seam. Render it with
+#   python3 tools/make_docs.py tools/animations/background.toml
+
+output = "backgrounds/orbit.gif"
+width = 142          # the shape of a window that fills a 16:9 screen below the menu bar
+height = 78
+scale = 4            # a viewer enlarges it again to fill the window, smoothing as it goes
+fps = 5              # at this pace the Moon moves less than a pixel from one frame to the next
+speed = 0.25
+orbits = 1           # 112 seconds a loop
+status_line = false
+
+# The Earth turns once an orbit and the clouds turn with the ground, so the last frame leads
+# straight back into the first.
+[scene]
+DAY_SECONDS = 28.0
+CLOUD_DRIFT = 1.0

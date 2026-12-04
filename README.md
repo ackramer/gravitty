@@ -216,8 +216,10 @@ Each map cell is one byte. The three maps are compressed with zlib and written a
 |---|---|
 | `gravitty.py` | The whole program. |
 | `tools/build_maps.py` | Rebuilds the embedded maps from the NASA files. |
-| `tools/make_docs.py` | Redraws the pictures in `docs/` from the program: the title art, the animation, the two eclipse frames, the orbit diagram and the footer. |
+| `tools/make_docs.py` | Redraws the pictures in `docs/` from the program: the title art, the animation, the two eclipse frames, the orbit diagram and the footer. Given settings files from `tools/animations/`, it renders only those animations. |
+| `tools/animations/` | Settings for each animation of the orbit: its canvas, enlargement, pace, and the scene constants it changes. `readme.toml` is the animation above. `background.toml` is a terminal background at a quarter of the pace, without the status line, in a 112-second loop with no seam: the Earth turns once an orbit and the clouds turn with it. |
 | `docs/` | The pictures in this file. |
+| `backgrounds/` | The background animation. |
 | `LICENSE` | The MIT License. |
 
 | In `gravitty.py` | What it does |
